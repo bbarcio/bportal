@@ -1,0 +1,21 @@
+# Momentum Labs
+
+A 2D portal-style puzzle game for iPhone and iPad, in one self-contained HTML file (`index.html`). There are 25 test rooms in three arcs. MERIT, the lab's onboarding AI, has been pushed aside by MARGIN, a rogue AI CFO, and your job is to carry MERIT back to the mainframe.
+
+Current version: 0.12.0.
+
+## Play
+
+Once GitHub Pages is on, the game is at **https://bbarcio.github.io/bportal/**.
+
+Best played in landscape. On iPhone or iPad, open it in Safari and use **Share → Add to Home Screen** for a full-screen, app-like launch. Progress is saved in the browser's local storage.
+
+## Publishing with GitHub Pages
+
+The site is served straight from the `main` branch, with no build step:
+
+1. In the repository, open **Settings → Pages**.
+2. Under **Build and deployment**, set **Source** to **Deploy from a branch**.
+3. Pick branch **main** and folder **/ (root)**, then **Save**.
+
+The page goes live a minute or two later. Every push to `main` updates it. The empty `.nojekyll` file tells Pages to serve the files as they are.

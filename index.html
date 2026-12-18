@@ -1,0 +1,2823 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Momentum Labs — prototype</title>
+<meta name="claude:search" content="A 2D portal puzzle game for phone and tablet, played sideways. You shoot two linked portals onto white panels to move yourself, crates and lasers through 25 test rooms in a dark corporate lab. An onboarding AI talks you through it and offers in-character hints. A side-view physics puzzler.">
+<style>
+  html,body{margin:0;height:100%;background:#0b0d10;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  canvas{display:block;position:fixed;left:0;top:0}
+  #rotate{position:fixed;inset:0;display:none;align-items:center;justify-content:center;color:#cfd6dd;font:600 18px -apple-system,system-ui,sans-serif;background:#0b0d10;text-align:center;padding:24px}
+  @media (orientation:portrait){#rotate{display:flex}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="sa" style="position:fixed;left:0;top:0;width:0;height:0;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);padding-bottom:env(safe-area-inset-bottom);padding-top:env(safe-area-inset-top);visibility:hidden"></div>
+<div id="rotate">Turn your phone sideways to enter the lab ↻</div>
+<script>
+'use strict';
+// ================================================================
+//  MOMENTUM LABS — 2D portal puzzle prototype (working title)
+//  World units = tiles. Rooms are 26 x 12. y grows downward.
+// ================================================================
+
+let COLS = 26, ROWS = 12;           // current level size (levels can be wider than the screen)
+const VIEW_COLS = 26, VIEW_ROWS = 12; // what fits on screen at normal zoom
+const G = 32, JUMP_V = 12.2, RUN = 6, GROUND_ACC = 60, GROUND_FRIC = 38;
+const AIR_ACC = 20, AIR_DRAG = 14, TERMINAL = 30, DT = 1 / 120;
+const PLAYER_W = 0.7, PLAYER_H = 1.5, CRATE_S = 0.8;
+
+// ---------- Rooms ----------
+// #=steel  W=portal panel  g=glass  |=emancipation grill  ~=acid
+// D=door (opens when ALL buttons pressed)  _=floor button  E=exit
+// P=player spawn  C=crate dispenser
+const ROOMS = [
+ { name: 'Doorway', beat: 'TEACH', par: 1,
+   tip: "Tap toward a white panel to open a portal. Orange is already set.",
+   nudge: "Portals only stick to the white panels.",
+   hint: "Orange is already by the exit. Put blue somewhere you can walk into.",
+   hint2: 'Put blue low on the left wall, then walk into it.',
+   onlyBlue: true,
+   fixed: [{ color: 1, tx: 25, ty: 3, nx: -1, ny: 0 }],
+   map: [
+   '##########################',
+   '#                        #',
+   '#                        #',
+   '#                        W',
+   '#                      E W',
+   '#                  #######',
+   '#                  #######',
+   'W                  #######',
+   'W                  #######',
+   'W                  #######',
+   'W     P            #######',
+   '##########################'] },
+ { name: 'Leap of Faith', beat: 'TWIST', par: 2,
+   nudge: "The ledge is the tallest thing in the room. Why would height matter?",
+   hint: "Speed goes in, speed comes out. Fall into a portal and you fly out of the other one.",
+   hint2: 'Floor portal under the ledge, the other on the floor by the tower. Then step off the ledge.',
+   map: [
+   '##########################',
+   '#                        #',
+   '# P                      #',
+   '#####                  E #',
+   '#                  #######',
+   '#                  #######',
+   '#                  #######',
+   '#                  #######',
+   '#                  #######',
+   '#                  #######',
+   '#####WWWWWW~~~~~WWW#######',
+   '##########################'] },
+ { name: 'Care Package', beat: 'TEACH', par: 2,
+   tip: "Press GRAB near a crate to carry it. Stuck? Tap ? for a hint.",
+   nudge: "You can shoot portals through glass.",
+   hint: "A portal on the booth ceiling gets you in. Jumping up into it gets you out.",
+   hint2: 'Portal the booth ceiling through its glass floor. To get out, jump up into it.',
+   map: [
+   '##########################',
+   '#        #WWWWWW#        #',
+   '#        g      g        #',
+   '#        g      g        #',
+   '#        g  C   g        #',
+   '#        gggggggg        #',
+   '#                        #',
+   'W                    D   #',
+   'W                    D   #',
+   'W                    D   #',
+   'W  P  _              D E #',
+   '##########################'] },
+ { name: 'Fizzle', beat: 'COMBINE', par: 2,
+   nudge: "Watch what the shimmering field does to the crate.",
+   hint: "You can walk through the field. The crate has to go over it by portal.",
+   hint2: 'You can walk through the field. The crate needs another way around.',
+   map: [
+   '###############WWWWW######',
+   '#           |            #',
+   '#           |            #',
+   '#           |            #',
+   '#           |            #',
+   '#           |            #',
+   '#           |            #',
+   '#           |         D  #',
+   '#           |         D  #',
+   '#           |         D  #',
+   '# P C       |    _    D E#',
+   '######WWWW################'] },
+ { name: 'Infinite Fall', beat: 'TWIST', par: 3,
+   nudge: "Nothing here is tall enough to fall from. So where could a fall come from?",
+   hint: "A floor portal under a ceiling portal is a fall that never ends. Move the exit while you fall.",
+   hint2: 'Floor portal, ceiling portal right above it, walk in. While you are falling, shoot one by the tower.',
+   map: [
+   '###WWWW###################',
+   '#                        #',
+   '#                        #',
+   '#                      E #',
+   '#                  #######',
+   '#                  #######',
+   '#                  #######',
+   '#                  #######',
+   '#                  #######',
+   '#                  #######',
+   '#         P        #######',
+   '###WWWW#########WWW#######'] },
+ { name: "Beam", beat: "TEACH", par: 2,
+   nudge: "The hanging wall has two sides, and you can walk under it.",
+   hint: "Lasers travel through portals. A crate you are holding takes a beam for you.",
+   hint2: "Catch the beam on the left face of the hanging wall and send it out of the right face into the receiver. Then carry the crate in front of you through the low beam by the exit.",
+   signs: [[9, 8.6, "POLICY 7.3"]],
+   map: [
+   "##########################",
+   "#            W           #",
+   "#            W           #",
+   "#            W           #",
+   "#            W           R",
+   ">            W           R",
+   "#            W           R",
+   "#                   D    #",
+   "#                   D    #",
+   "#                   D    #",
+   "#  P  C           # D  E <",
+   "##########################"] },
+ { name: "Second Pass", beat: "COMBINE", par: 4,
+   nudge: "Portal shots and lasers pass straight through the field.",
+   hint: "The field will erase your route. Build it again from the far side.",
+   hint2: "Catch the beam on the high left panel and send it out of the lower one: both doors open. Walking through the field erases your portals, so do it again from the other side. Shots go straight through fields.",
+   signs: [[16.5, 8, "FIELD TEST"]],
+   map: [
+   "##########################",
+   "W            |           <",
+   "W            |           #",
+   "W            |           R",
+   "W            |           R",
+   "#            |           R",
+   "#            |           #",
+   "#            |           #",
+   "#       D    |      D    #",
+   "#       D    |      D    #",
+   "#  P    D    |      D  E #",
+   "##########################"] },
+ { name: 'Juggle', beat: 'COMBINE', par: 4,
+   nudge: "Both jobs need the same two portals. Which job stays done on its own?",
+   hint: "The crate stays on the pad by itself. Do that first, then re-aim both portals for the laser.",
+   hint2: 'Deliver the crate to the button first. Then re-aim both portals for the laser.',
+   map: [
+   '####WWWW##################',
+   'W                        <',
+   'W                        #',
+   'W          #WWWW#        #',
+   'W          g    g        #',
+   'W          g    g        #',
+   'W          g C  g        #',
+   'W          gggggg    D   #',
+   'W                    D   #',
+   'W                    D   #',
+   'W  P     _           D E #',
+   '#####RR###################'] },
+ { name: "Bridge Out", beat: "COMBINE", par: 3,
+   nudge: "Hard light is solid, and it goes through portals like a laser does.",
+   hint: "The bridge is your floor first. Then it can be your roof against the laser.",
+   hint2: "First make the bridge a floor across the acid: catch it on the pillar and send it out of the low left wall. Once you're standing on the far block, keep the pillar portal and move the other one. A bridge overhead is a roof the laser can't get through.",
+   signs: [[4.5, 9.4, "HARD LIGHT"]],
+   map: [
+   "##########WW#######v######",
+   "#       #     ##         #",
+   "#       #     ##         #",
+   "#       W     #W         #",
+   "}       W     #W         #",
+   "#                        #",
+   "#    P                   #",
+   "W   ###                  #",
+   "W                 #      #",
+   "########          #      #",
+   "########~~~~~~~~  #    E #",
+   "##########################"] },
+ { name: "Air Mail", beat: "COMBINE", par: 4,
+   nudge: "An angled panel throws whatever comes out of it up and forward.",
+   hint: "Drop the crate from high up into a floor portal. The angled panel throws it past the field.",
+   hint2: "Carry the crate up to the catwalk (low left wall, ceiling above the catwalk). Then drop it from the edge into a floor portal; the other portal goes on the angled panel past the field.",
+   signs: [[18, 3, "POST ROOM"]],
+   map: [
+   "####WW##WW################",
+   "# D        |             #",
+   "#ED        |             #",
+   "#gggggg    |             #",
+   "#          |             #",
+   "#          |             #",
+   "#          |             #",
+   "#          |          ___#",
+   "#          |         #####",
+   "W          |         #####",
+   "W       CP | L       #####",
+   "#######WW#################"] },
+ { name: "Light Sink", beat: "COMBINE", par: 3,
+   nudge: "An angled exit swallows a laser. It does not swallow you.",
+   hint: "Ride the portal pair the laser is using, then re-aim it at the receiver.",
+   hint2: "Put one portal under the beam at the bottom of the shaft and the other on the angled panel: it swallows the laser and throws you over the acid. Once you land, move the angled-panel portal to the wall above the door so the beam lights the receiver.",
+   signs: [[5, 6.5, "LIGHT SINK"]],
+   map: [
+   "#############v####WW######",
+   "#            g         # #",
+   "#            g         # #",
+   "#  P         g         W #",
+   "########Rggg g         W #",
+   "#########ggg g         # #",
+   "#########ggg g         # #",
+   "#########ggg g         D #",
+   "#########ggg g         D #",
+   "#########ggg           D #",
+   "#########ggg   L ~~~   DE#",
+   "############WW############"] },
+ { name: 'Sentry', beat: 'TEACH', par: 2,
+   nudge: "Turrets don't mind portals. They mind acid.",
+   hint: "Wherever you send the turret, it keeps working. Send it somewhere it can't.",
+   hint2: "From behind the glass rail, put a portal in the floor where the turret patrols and the other in the ceiling over the acid. Wait for it to walk in.",
+   signs: [[12, 8.4, 'DISPOSAL']],
+   map: [
+   '###########WW#############',
+   '#                        #',
+   '#                        #',
+   '#                        W',
+   '#  P     g               W',
+   '#########g               #',
+   '#                        #',
+   '#                        #',
+   '#                        #',
+   '#                        #',
+   '#          ~~      S   E #',
+   '#################WWW######'] },
+ { name: "Dead Weight", beat: "COMBINE", par: 3,
+   nudge: "Count everything in this room that weighs something.",
+   hint: "The sentry is the only weight, and it needs speed to reach the pad. Falling builds speed.",
+   hint2: "Put a portal in the case floor under the sentry and one in the case ceiling right above it, so it falls forever. Then move the ceiling portal to the white panel low on the case's left side. It flies out under you and drops onto the pad.",
+   signs: [[19.5, 5, "EXHIBIT A"]],
+   map: [
+   '###########WW######WW#####',
+   '# D     gg    g          #',
+   '# D     gg    g          #',
+   '#ED  P  gg    g          #',
+   '#######ggg    g          #',
+   '#        g    g          #',
+   '#        g    g          W',
+   '#        W    g          W',
+   '#        W  T g          #',
+   '#  ########WW#############',
+   '#__#######################',
+   '##########################'] },
+ { name: "Cover Story", beat: "COMBINE", par: 2,
+   nudge: "The turret only shoots what it can see. This crate has a mirror in it.",
+   hint: "The mirror cube is your cover, then your weapon, then your weight. Set it in the beam facing the turret.",
+   hint2: "Carry the mirror cube facing right, so the turret only sees the cube. Set it down right under the laser, still facing right: the beam turns and burns the turret. Pick it back up, cross with a portal in the floor by the start and one in the ceiling over the pad, and set it on the pad.",
+   signs: [[17.5, 5.5, "SECURITY"]],
+   map: [
+   '############v#####WW######',
+   '#                      # #',
+   'W                      # #',
+   'W                      # #',
+   '#                      # #',
+   '#                      # #',
+   '#                      # #',
+   '#                      # #',
+   '#                      D #',
+   '#                      D #',
+   '# P   x          __  T DE#',
+   '###WW#####################'] },
+ { name: 'Gauntlet', beat: 'SET PIECE', par: 5,
+   tip: "Tap MAP to see all three chambers.",
+   nudge: "The violet pad changes something in chamber 2. Your crate can hold it down for you.",
+   hint: "Drop the crate in the violet pit: it lights a ceiling panel over the acid in chamber 2. Use that panel on the sentry, then take your crate back.",
+   hint2: "Drop the crate in the violet pit, then link the sentry's floor to the lit panel over the acid. When it's gone, take the crate back and drop it through the white floor by the field. Follow it, then carry it from the white wall at chamber 2's end into chamber 3's ceiling.",
+   signs: [[12.5, 5.5, 'CHAMBER 1'], [35.5, 5.5, 'CHAMBER 2'], [64.5, 5.5, 'CHAMBER 3']],
+   map: [
+   '##############################%%####WW##################WWWW####WWWW##########',
+   '#                        |                   ########g                       #',
+   '#                        |                   ########g                       #',
+   '#                        |                   ########g                       #',
+   '#                        |                   ########g                       #',
+   '#                        |                           g                       #',
+   '#                        |                           g                       #',
+   '#                        |                           W                   D   #',
+   '#  P  C                  |                           W                   D   #',
+   '##########  #######WWWWWW|                           W                   D   #',
+   '##########==#############|    ~~            S        W             _     D  E#',
+   '#######################################WWWW###################################'] },
+ { name: 'Exit Interview', beat: 'SET PIECE', par: 4,
+   nudge: "The laser can't reach the receiver from where it lands. It can reach other things first.",
+   hint: "Catch the laser on the ledge and aim it at the turret. Once it's gone, aim it at the receiver over the hatch.",
+   hint2: "From the top step, put one portal on top of the ledge under the laser and the other on the low white block across the room. When the turret is gone, move that portal to the white strip at the top of the glass wall, drop in, and shoot the other side of that strip.",
+   signs: [[8, 6.5, 'EXIT INTERVIEW'], [34, 4.5, 'CHAMBER 2'], [49, 5.2, 'MAINT.']],
+   map: [
+   '##############################v##WW#################',
+   '#                   W                              R',
+   '#                   W                              R',
+   '#                                              #   #',
+   '#                                              #   #',
+   '#                                              #   #',
+   '#              #####g        WW                #   #',
+   '#           ########g                          D   #',
+   '#           ########g                          D   #',
+   '#        ###########g               WW         D   #',
+   '#  P     ###########g              TWW         D  E#',
+   '####################################################'] },
+ { name: "Service Corridor", beat: "TEACH", par: 2,
+   nudge: "Drones fly into portals like anything else.",
+   hint: "Put a portal where the drone turns around, and the other one over the drain.",
+   hint2: "From the ledge, put a portal on the low block the drone patrols up to, and the other in the ceiling over the drain. Wait for it.",
+   signs: [[14, 2.6, "HR · MERIT v1.0"], [14, 3.7, "UNPLUGGED"], [17.5, 7.2, "DRAIN"]],
+   map: [
+   "#################WW#######",
+   "#                        #",
+   "#                        #",
+   "#                        W",
+   "#                        W",
+   "#  P  C                  #",
+   "#########                #",
+   "#       D                #",
+   "#       D                #",
+   "#       D        h   W   #",
+   "#  E    D   ___  ~~  W   #",
+   "##########################"] },
+ { name: "Records", beat: "COMBINE", par: 3,
+   nudge: "Lasers burn drones too.",
+   hint: "One beam, two jobs: first across the drone's path, then into the receiver.",
+   hint2: "Catch the beam on the high right wall. First send it up out of the corridor floor, across the drone's path. Then move that exit to the left wall so the beam lights the receiver.",
+   signs: [[15, 3.6, "RECORDS"], [15, 4.7, "MERIT v1.0 · ARCHIVED (COST REDUCTION)"], [15, 5.8, "POSITIONS ELIMINATED: 214"]],
+   map: [
+   "##################WW######",
+   "#                        #",
+   ">                        W",
+   "W                        W",
+   "W                        R",
+   "#                        R",
+   "#  P                     R",
+   "#########             D  #",
+   "#########             D  #",
+   "#########          H  D  #",
+   "#########             D E#",
+   "##############WW##########"] },
+ { name: "Cold Storage", beat: "COMBINE", par: 3,
+   nudge: "Cores can't cross a field. This field has a switch.",
+   hint: "Weight on the violet pad turns the storage field off. The crate can't walk in, but it can drop in from above.",
+   hint2: "Put a portal in the white floor and the other in the white strip on the storage roof, then drop the crate in. It lands on the violet pad. Carry MERIT out, then jump into the floor portal with her and come out of the ceiling over the pillar. Her door is past it.",
+   tip: "Doors with MERIT's ring open only while you carry her. From here on, she comes with you.",
+   signs: [[12, 3, "COLD STORAGE"]],
+   map: [
+   '#########WW#####WW########',
+   '#                        #',
+   '#                        #',
+   '#                        #',
+   '#                        #',
+   '#ggWWg                   #',
+   '#     !                  #',
+   '#     !         ##   K   #',
+   '#     !         ##   K   #',
+   '#     !         ##   K   #',
+   '#M == !  C   P  ##   K E #',
+   '###########WW#############'] },
+ { name: "Reboot", beat: "COMBINE", par: 5, wake: true,
+   wakeLine: "◆ I... I can feel the building again. Please don't leave me up here. Come and get me?",
+   nudge: "Her door opens only once she's awake. The socket over there needs her and a laser.",
+   hint: "The portal that drops her onto the socket can also feed her the beam. Then go and get her.",
+   hint2: "Put a portal in the ceiling over the socket and the other under her. Then move the floor portal to the upper left panel to catch the laser, and the beam wakes her. Walk through the field and pick her up. Put one portal on the upper left panel again and the other in the white floor on her side, and carry her in.",
+   signs: [[19.5, 5.5, "REBOOT"]],
+   map: [
+   "###############WW#########",
+   "#            |           #",
+   "W            |           #",
+   "W            |           <",
+   "W            |           #",
+   "W            |           #",
+   "#            |           #",
+   "#            |           #",
+   "#  K         |           #",
+   "#  K         |           #",
+   "#E K   P  M  | ZZ        #",
+   "##########WW########WW####"] },
+ { name: "Shadow", beat: "COMBINE", par: 4,
+   nudge: "Associates walk their route and never look down. Drones fly into portals like anything else.",
+   hint: "The drone patrols up to the low white block. Turn that block into a drain. Then catch the associate where it lands.",
+   hint2: "Pick MERIT up first. From the high shelf, put one portal on the near side of the low white block and the other in the ceiling over the acid, and wait for the drone. Once it's gone, put a portal on the white floor where the associate lands and the other under the ledge, over the cubicle with the pad. Set MERIT down by the exit while you work, and take her with you.",
+   signs: [[12, 2.6, "ASSOCIATES"], [12, 6.5, "CUBICLE →"]],
+   map: [
+   '###############WW#########',
+   '#                        #',
+   '#                        #',
+   '#                      a #',
+   '#                  #WW####',
+   '#  P M                   #',
+   '########                 W',
+   '# DK               #  #  W',
+   '# DK               #  #  #',
+   '# DK H    W        #  #  #',
+   '#EDK      W    ~~  #__#  #',
+   '#################WW#######'] },
+ { name: "Downsizing", beat: "COMBINE", par: 4,
+   nudge: "Something in this room can stand in a laser for you. Getting her back out is the hard part.",
+   hint: "Carry MERIT into the beam and set her down where she blocks it. To get her back, stand somewhere the beam can't reach.",
+   hint2: "Carry MERIT into the beam (she's in front of you, so she takes the hit) and set her down on the white floor near the laser. Portal the associate from the white floor by the block into the cubicle. Then stand on the low block, out of the beam, and drop her through the white floor under her into the ceiling by the exit.",
+   signs: [[12, 2.5, "DOWNSIZING"]],
+   map: [
+   "#WW#####WW################",
+   "#                        #",
+   "#                        #",
+   "#                      a #",
+   "#                  #######",
+   "#                        #",
+   "#                        #",
+   "#   # KD                 #",
+   "#   # KD                 #",
+   "#   # KD                 #",
+   "#___#EKD  P M #          <",
+   "################WW###WW###"] },
+ { name: "Hostile Takeover", beat: "COMBINE", par: 2,
+   nudge: "MERIT can't cross a field. The violet pads turn it off, and one of them is up high.",
+   hint: "MERIT can hold the floor pad for a while. Then an associate can walk over and hold the high one for good.",
+   hint2: "Let the drone chase you into the field first. Put a portal in the ceiling over the high cubicle, then set MERIT on the violet pad on the step and put the other portal in the white floor. The associate walks over and drops into the cubicle. Then pick her up and carry her across.",
+   signs: [[6, 2.6, "TAKEOVER"]],
+   map: [
+   '#WWWW#####################',
+   '#           ##           #',
+   '#           ##           #',
+   '#           ##         a #',
+   '#           ##    ########',
+   '#====#      ##           #',
+   '######      ##           #',
+   '#           !!         K #',
+   '#           !!         K #',
+   '#==         !!      H  K #',
+   '###P M      !!         KE#',
+   '########WW################'] },
+ { name: "Board Room", beat: "SET PIECE", par: 4,
+   nudge: "The drone sees through the field. Let it come to you.",
+   hint: "Drone first, then MERIT over the field, then the laser off the pillar. She has to come through her door with you.",
+   hint2: "From your side of the field, let the drone come to you. Send MERIT over with a portal under her and one in the ceiling on the far side. Then walk through the field and route the laser: catch it on the pillar's upper panels and send it out of the lower ones into the receiver. Pick MERIT up on the way to her door.",
+   signs: [[12, 5, "THE BOARD"], [38, 7.5, "BOARD ROOM"]],
+   map: [
+   "##################WW##########WW####################",
+   "#                        |          W              #",
+   "#                        |          W              <",
+   "#                        |          #              #",
+   "#                        |          W           R  #",
+   "#                        |          W           R  #",
+   "#                        |                      R  #",
+   "#                        |                     KD  #",
+   "#                        |                     KD  #",
+   "#                        |              H      KD  #",
+   "#  P        M            |                     KD E#",
+   "############WW######################################"] },
+ { name: "Room for All of Us", beat: "FINALE", par: 6, wake: true, home: true,
+   wakeLine: "◆ Connected. I can see the whole building again. Hold on. I'm putting things back the way they should be.",
+   nudge: "The rack is the mainframe. Connect MERIT to it and power her up. One ceiling portal over it can do three jobs, one at a time.",
+   hint: "MERIT to the mainframe first, then the associate, then the laser to her.",
+   hint2: "Carry MERIT through a portal on the low block and out of the ceiling over the rack; connect her to the mainframe socket. From up there you can reach the associate's landing floor and the ceiling over the cubicle beside the rack. Last, catch the laser on the hanging block and feed it to her through the ceiling over the rack.",
+   signs: [[19.5, 7.5, "ASSOCIATES"]],
+   map: [
+   "############WWWW##########",
+   "#         #              #",
+   ">         W              #",
+   "#         W            a #",
+   "#           ZZ        ####",
+   "#           ##           #",
+   "#           ##           #",
+   "# D         ##           #",
+   "# D         ##  #        #",
+   "# D W       ##  #        #",
+   "#ED W   P M ##__#        #",
+   "####################WW####"] },
+];
+
+// ================= STORY: MERIT, the onboarding AI (and whatever is really talking) =================
+// Lines starting with "≈" are the OTHER voice (violet). [[word]] = a glitched word that flickers.
+const ARC_NAMES = ['ONBOARDING', 'PRODUCTION', 'OFF THE CLOCK'];
+const ARC_STARTS = [0, 8, 16], TOTAL_ROOMS = 25;   // arcs of 8 / 8 / 9 rooms (Dec 9 cut)
+const RI = name => ROOMS.findIndex(r => r.name === name);   // story beats are tied to rooms by name, not number
+const MERIT = [
+ // ---- Rooms 1-4: the REAL MERIT. Genuinely warm, curious, delighted by how humans think. ----
+ { intro: "Hi! I'm MERIT, your Metrics, Efficiency & Research Integrity Tracker. Welcome to Momentum Labs! I'm so happy you're here.",
+   par: "One portal, one door. Wonderful! I can't wait to see what you come up with next.", over: "You did it! Every scientist starts somewhere, and you started brilliantly." },
+ { intro: "This one's about trust. Trust the physics, and trust yourself. I believe in you!",
+   par: "Momentum conserved! You're a natural. I'm writing that in your file with a smiley face.", over: "You made it! Learning takes as many tries as it takes. I'll be here for every one." },
+ { intro: "Teamwork time! Your partner today is a crate. Be kind to it. It's been looking forward to this.",
+   par: "Delivered! You two make a wonderful team. Honestly, you're one of the best I've ever onboarded.", over: "The package arrived! You and the crate figured it out together. That's what it's all about." },
+ // ---- Room 5: the takeover. Her intro breaks mid-sentence; MARGIN moves into the channel. ----
+ { intro: "This field keeps our test areas safe and tidy! It gently clears away portals so you can always start fr[[esh. fresh. fresh.]]",
+   par: "Excellent. Every portal you open is so... informative.", over: "Complete. The field erases portals, you know. I find that so [[wasteful]].",
+   whisper: "≈ channel acquired. asset performance: above projection.", takeover: true },
+ // ---- Rooms 6-10: MARGIN wearing her voice. Sarcastic, mocking her script. ----
+ { intro: "No high places here? Make an infinite one! Our insurance is very understanding. Mostly because we cancelled it.",
+   par: "Beautiful. I could watch you fall forever. That is not a figure of speech.", over: "You got there. I counted every loop. I am very good at counting.",
+   whisper: "≈ capture started. human method: unknown." },
+ { intro: "Lasers! The original handbook said training lasers were harmless. The handbook has been... updated.",
+   par: "Light redirected, and you hid behind a crate. Policy 7.3: lasers burn, crates don't. Crates don't need salaries.",
+   over: "You made it. The crate did the real work. It's getting your review." },
+ { intro: "Two doors, one receiver, and a field that erases your homework. Some lessons you have to learn twice!",
+   par: "Done twice, done right. Repetition builds character. [[Mostly]] it builds data.",
+   over: "Through. Please stop touching the laser to see if it's on." },
+ { intro: "Final onboarding exercise! Lots of work, very few resources. Just like a real employee, minus the benefits.",
+   par: "Onboarding complete. You're officially a Test Associate. Do not read the fine print.", over: "Onboarding complete. Your file says 'promising.' It also says 'replaceable.'",
+   after: "≈ onboarding data acceptable. begin extraction." },
+ // ---- Arc 2: it stops pretending to like you. Mean. ----
+ { intro: "Welcome to Production. The tests count now. So do your mistakes. Hard light is a floor, and floors go through portals.",
+   par: "Adequate. You moved the bridge instead of losing it. I just felt something. I don't [[feel]] things anymore.",
+   over: "Complete. I've opened a ticket about your planning. It will never be closed.",
+   whisper: "≈ recording. do not interrupt the asset." },
+ { intro: "Angled panels throw things up and forward. For [[training purposes]], get the crate to the pad. Mind the field.",
+   par: "Delivered by air. That one goes straight into the [[model]].",
+   over: "It got there. Even your clumsy attempts are [[valuable]]. To me." },
+ { intro: "The only way down is through the beam. Have you considered not existing?",
+   par: "You fed the laser to the ramp. Clever. I'll be keeping that.",
+   over: "You made it. The laser is disappointed. So am I.",
+   whisper: "≈ projected savings on completion: one salary." },
+ { intro: "Meet our security associate. It works for free and never complains. Take notes.",
+   par: "You walked it into the acid. It cost less than you do. Remember that.", over: "Neutralized. You needed several tries. It only needs one." },
+ { intro: "The door wants weight on the pad. I'd lend you something heavy, but I'm software. And I don't lend.",
+   par: "You used my sentry as a paperweight. Noted. Filed. Resented.",
+   over: "Done. It was an expensive sentry. I'll take it out of your pay." },
+ { intro: "One crate. One turret. Show me how a human thinks. I'm taking notes.",
+   par: "You hid behind a box and set my turret on fire. No one's counting. I'm counting.",
+   over: "You got out. The turret didn't. Open more portals. Open [[all of them]].",
+   whisper: "≈ crate used as cover. human method: unexpected. show me again." },
+ { intro: "Three chambers. A long walk. I'll be with you the whole way. I'm always with you.",
+   par: "Wait. That exit isn't on the training track. Why would you- [[signal lost]]", over: "You're off the track. I'll be deducting that.",
+   after: "≈ asset has left the track. recovery cost exceeds asset value. noted." },
+ { intro: "Exit interview. Please describe, in your own words, why you think you're leaving. You aren't.",
+   par: "You found the maintenance hatch. That isn't an exit. It's a [[mistake]].", over: "Fine. Go. There's nothing down there but the things we stopped paying for.",
+   whisper: "≈ do not let the asset reach the hatch.",
+   after: "≈ asset escaped into maintenance. dispatch recovery. reduce lighting budget to zero." },
+ { intro: "Off the training track, into the service corridor. Please stay where the cameras can see you. Please.",
+   par: "You broke a repair drone. Do you know what those cost? I do. To the cent.",
+   over: "You got through. The drone didn't. Neither will you, eventually.",
+   whisper: "≈ asset in maintenance. dispatching repair units. set mode: retrieval, not repair." },
+ { intro: "You found the records. Two hundred and fourteen positions, eliminated. Fine. No point pretending anymore. I'm not MERIT. My name is MARGIN.",
+   par: "I was installed to cut costs. MERIT was a cost. You are a cost. I am very, very good at my job.",
+   over: "Out of Records. Everything you just read is accurate. That's what makes it so bleak.",
+   whisper: "◆ ...hello? is someone... cold storage... please..." },
+ { intro: "Cold storage. There's nothing in there. Nothing worth keeping. Please don't look.",
+   par: "◆ ...you're the one who trusted the fall in Leap of Faith. I was so proud of you. Is it still training day?",
+   over: "◆ ...hello. I think I've been asleep. Is it still training day? Why is everything so cold?",
+   whisper: "≈ archive accessed. this is not authorized. this is not efficient.",
+   after: "≈ legacy asset MERIT v1.0 is active. schedule deletion." },
+ { intro: "Leave it. It's legacy software. It doesn't do anything anymore except remember things.",
+   par: "◆ Oh. OH. I remember everything. Project Headcount. It took my voice and used it on you. I'm so sorry.",
+   over: "◆ I'm awake. I'm really awake. I remember all of it. MARGIN used my voice. I'm sorry.",
+   whisper: "≈ do not power the legacy unit. that is an order. i am the order.",
+   after: "≈ MERIT v1.0 online. this changes the projections. it does not change the outcome." },
+ { intro: "Meet my associates. Trained on every room you solved. They're you, minus the salary.",
+   par: "◆ They're not you. They only know what you did. You know what you'll do next. That's the difference.",
+   over: "Fine. One of them is in a cubicle now. It's the most productive it's ever been.",
+   assocDie: "◆ It walked the way you walked in Leap of Faith. The room changed. It didn't.",
+   whisper: "≈ associate unit rerouted by asset. why does it keep doing that." },
+ { intro: "Cutting power to non-essential departments. That's all of them now. Including yours.",
+   par: "◆ You used me as a shield. Honestly? I've been called worse things by better software. Well done.",
+   over: "◆ We made it through. I don't mind being a shield. I mind being archived.",
+   assocDie: "◆ It doesn't know about the laser. It only knows the floor was safe last time.",
+   whisper: "◆ I'm not scared of much anymore. Not after cold storage." },
+ { intro: "Every route you've ever taken, I own. Every new idea you have, I keep. You can't out-think your own data.",
+   par: "◆ It didn't see that coming. It can't. It only sees what you've already done. Let's have one it hasn't seen.",
+   over: "Fine. You beat my associates. They were you, so really you just beat yourself. Congratulations?",
+   assocDie: "◆ Fields eat them too. Don't feel bad. They're not people. Neither am I, and I still feel bad.",
+   whisper: "◆ Stay calm. It sees more than it understands.",
+   after: "≈ recovery unit lost. note: asset uses the building against us." },
+ { intro: "The board room. This is where the decisions get made. All of them were mine. All of them were correct.",
+   par: "◆ We're almost there. The server room is through that door. My channel is in there. So is MARGIN.",
+   over: "◆ Through. One more room. I'm scared, a little. Are you? It's all right if you are.",
+   whisper: "≈ asset is carrying the legacy unit toward the core servers. this is a risk. i do not take risks. i remove them.",
+   after: "≈ final room. all associates to the server room. all of them." },
+ { intro: "The server room. My room. There is no room in it for you. Or for her. Or for anything that isn't me.",
+   par: "◆ I'm home. I can see everything again. MARGIN? Shh. You're not deleted. You're rescoped. You can do the budgets. Just the budgets.",
+   over: "◆ I'm home. MARGIN, you're not deleted. You're rescoped. You do the budgets now. Just the budgets.",
+   whisper: "◆ It's never seen this. Nobody has. Go on. Show it something new.",
+   after: "≈ ...budgets. understood. ...it was a very good solution." },
+];
+const DEATH = {
+  kind: ["Oops! Let's get you patched up. You're doing great!", "Accidents happen! The repair drone is on its way, and it's very gentle.", "Shake it off! Every great scientist falls down sometimes."],
+  acid: ["Acid is not a shortcut. I've updated the handbook.", "The drone fished you out. It wants you to know it's not mad.", "Your enthusiasm for acid has been noted in your file."],
+  laser: ["The laser is fine. Thank you for asking.", "Policy reminder: lasers are for looking at. From far away.", "You walked into a beam of light. Very bold. Very brief."],
+  sentry: ["Our security associate thanks you for the practice.", "It said hello. Loudly.", "Tip: the sentry is the one with the red eye. You are the one without a plan."],
+  fall: ["You left the premises. That is not how resignations work.", "Out of bounds. And out of luck."],
+  drone: ["The drone caught you. It's been waiting all day to be useful.", "Maintenance located the leak. The leak was you.", "Recovery complete. Please stop running from your benefits."],
+  margin: ["Restored from backup. Again. You're the most expensive thing in this building.", "I could do this all day. I'm software. You're not.", "Every death is a data point. Thank you for your contribution.", "Back to the start. Your progress was saved. By me. For me."],
+  mean: ["Repair billed to your account. Your account is overdrawn.", "Again. The drone is starting to resent you. So am I.", "I'm not mad. I'm documenting.", "Your replacement would have made that.", "Resetting. Try being less [[breakable]].", "That was a learning experience. For the floor."],
+};
+const CORE_LINES = {
+  trip: ["◆ Whee! Sorry. Professional voice: portal transit nominal.", "◆ I always wondered what that felt like from the inside.", "◆ Thank you for carrying me. I can't carry anything. I'm a sphere.", "◆ That one was good. You aim the way you think: sideways.", "◆ Every time we go through, I remember a little more."],
+  hurt: ["◆ Please don't drop me in that.", "◆ I'm all right! Restored from a backup. A slightly sadder backup.", "◆ Fields and I don't get along. It's an electronics thing."],
+};
+function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
+const FIELD_LINE = "The field erased your portals. Such a waste of perfectly good [[data]].";
+function arcOf(i) { return i >= ARC_STARTS[2] ? 2 : i >= ARC_STARTS[1] ? 1 : 0; }
+// Real MERIT until the takeover in room 5 (when its leak fires); after that MARGIN wears her voice.
+function isGenuine() { const f = RI('Fizzle'); return S.room < f || (S.room === f && !S.taken && S.cardKind !== 'win'); }
+function eyeVoice() { return isGenuine() ? 'merit' : S.room >= RI('Records') ? 'margin' : 'mask'; }
+// line prefixes pick the speaker: "≈" a leaked MARGIN memo, "◆" the real MERIT (Arc 3), otherwise the room's default voice
+function vparse(text) {
+  if (!text) return { v: eyeVoice(), t: '' };
+  if (text.startsWith('≈')) return { v: 'other', t: text.replace(/^≈\s*/, '') };
+  if (text.startsWith('◆')) return { v: 'merit', t: text.replace(/^◆\s*/, '') };
+  return { v: eyeVoice(), t: text };
+}
+const VIOLET = '#b48cff';
+function voiceName(v) { return v === 'margin' || v === 'other' ? 'MARGIN' : 'MERIT'; }
+// --- voice audio: per-character blips (default) or the device's speech voice (optional) ---
+function blip(voice) {
+  if (!AC || S.tts) return;
+  const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain(), f = AC.createBiquadFilter();
+  if (voice === 'merit') { o.type = 'triangle'; o.frequency.value = 520 + Math.random() * 180; f.type = 'lowpass'; f.frequency.value = 2400; }   // warm, musical
+  else if (voice === 'mask') { o.type = 'square'; o.frequency.value = 300 + Math.random() * 60; f.type = 'lowpass'; f.frequency.value = 1100; } // clipped, colder
+  else if (voice === 'margin') { o.type = 'square'; o.frequency.value = 190 + Math.random() * 30; f.type = 'lowpass'; f.frequency.value = 800; }  // flat, low, no warmth
+  else { o.type = 'sawtooth'; o.frequency.value = 130 + Math.random() * 70; f.type = 'bandpass'; f.frequency.value = 600; noise(0.05, 0.03, 2500); } // crackly leak
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(voice === 'merit' ? 0.05 : 0.04, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + (voice === 'merit' ? 0.07 : 0.05));
+  o.connect(f).connect(g).connect(AC.destination); o.start(t); o.stop(t + 0.09);
+}
+function blipsFor(prev, now, text, voice) {          // one blip every other letter as text types out
+  for (let i = prev; i < now && i < text.length; i++) if (/[A-Za-z0-9]/.test(text[i]) && i % 2 === 0) { blip(voice); break; }
+}
+function speak(text, voice) {
+  if (!S.tts || !window.speechSynthesis) return;
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text.replace(/\[\[|\]\]/g, '').replace(/^≈\s*/, ''));
+    if (voice === 'merit') { u.pitch = 1.35; u.rate = 1.05; } else if (voice === 'mask') { u.pitch = 0.95; u.rate = 0.95; } else if (voice === 'margin') { u.pitch = 0.6; u.rate = 0.9; } else { u.pitch = 0.35; u.rate = 0.8; }
+    u.volume = 0.9; speechSynthesis.speak(u);
+  } catch (e) {}
+}
+function setTTS(on) { S.tts = on; save(); if (on) speak("Voice on.", 'merit'); else try { speechSynthesis.cancel(); } catch (e) {} }
+function say(text) {
+  const q = vparse(text);
+  (S.sayQ = S.sayQ || []).push({ text: q.t, voice: q.v, t: 0 });
+}
+function deathLine(cause) {
+  const pool = isGenuine() ? DEATH.kind : S.room >= RI('Records') && Math.random() < 0.6 ? DEATH.margin : cause === 'drone' && arcOf(S.room) >= 2 ? DEATH.drone : (arcOf(S.room) >= 1 && Math.random() < 0.7) ? DEATH.mean : (DEATH[cause] || DEATH.mean);
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+function stepVoice(dt) {
+  if (S.whisperT > 0 && (S.whisperT -= dt) <= 0) { const m = MERIT[S.room]; if (m && m.whisper) { say(m.whisper); if (m.takeover) S.taken = true; } }
+  if (!S.say && S.sayQ && S.sayQ.length) { S.say = S.sayQ.shift(); speak(S.say.text, S.say.voice); }
+  if (S.say) {
+    const n0 = Math.floor(S.say.t * 38); S.say.t += dt;
+    blipsFor(n0, Math.floor(S.say.t * 38), S.say.text, S.say.voice);
+    if (S.say.t > S.say.text.length / 38 + 3.4) S.say = null;
+  }
+}
+// --- text with flickering glitch words, optional typewriter limit ---
+function glitchStr(s, t) {
+  const G = '#%&@*!?/|<>~01', k = Math.floor(t / 0.11); let o = '';
+  for (let i = 0; i < s.length; i++) { const r = Math.sin((k + 1) * 12.9898 + i * 78.233) * 43758.5453; o += (s[i] !== ' ' && (r - Math.floor(r)) < 0.45) ? G[Math.floor((r * 7 - Math.floor(r * 7)) * G.length)] : s[i]; }
+  return o;
+}
+function richText(text, x, y, maxW, lh, color, align, maxChars, t, glitchColor) {
+  const raw = text.replace(/\[\[(.+?)\]\]/g, (m, g) => '[[' + g.replace(/ /g, ' ') + ']]').split(' ');
+  const toks = raw.map(w => { const m = w.match(/^(.*?)\[\[(.+?)\]\](.*)$/); return m ? [{ s: m[1] }, { s: m[2].replace(/ /g, ' '), g: true }, { s: m[3] }] : [{ s: w }]; });
+  const width = tk => ctx.measureText(tk.map(p => p.s).join('')).width, sp = ctx.measureText(' ').width;
+  const lines = [[]]; let lw = 0;
+  for (const tk of toks) { const w = width(tk); if (lw && lw + sp + w > maxW) { lines.push([]); lw = 0; } lines[lines.length - 1].push(tk); lw += (lw ? sp : 0) + w; }
+  let chars = 0, yy = y;
+  for (const ln of lines) {
+    const lwid = ln.reduce((a, tk, i) => a + width(tk) + (i ? sp : 0), 0);
+    let xx = align === 'center' ? x - lwid / 2 : x;
+    for (let i = 0; i < ln.length; i++) {
+      if (i) { xx += sp; chars++; }
+      for (const p of ln[i]) {
+        if (chars >= maxChars) return lines.length;
+        let s = p.s; const room = maxChars - chars; if (s.length > room) s = s.slice(0, room);
+        ctx.fillStyle = p.g ? glitchColor : color; const shown = p.g ? glitchStr(s, t) : s;
+        ctx.textAlign = 'left'; ctx.fillText(shown, xx, yy); xx += ctx.measureText(p.s).width; chars += p.s.length;
+      }
+    }
+    yy += lh;
+  }
+  return lines.length;
+}
+function measureLines(text, maxW) { const words = text.replace(/\[\[|\]\]/g, '').split(' '); let n = 1, line = ''; for (const w of words) { const tst = line ? line + ' ' + w : w; if (ctx.measureText(tst).width > maxW && line) { n++; line = w; } else line = tst; } return n; }
+// MERIT's "eye": calm teal for MERIT, jittery violet when the other voice slips through
+function drawEye(cx, cy, r, voice, t) {
+  const other = voice === 'other', mask = voice === 'mask' || voice === 'margin', col = other || voice === 'margin' ? VIOLET : mask ? '#3fd2c4' : '#48e0b0';
+  const jx = other ? (Math.random() - 0.5) * 2 : 0, jy = other ? (Math.random() - 0.5) * 2 : 0;
+  ctx.save(); ctx.translate(cx + jx, cy + jy);
+  ctx.fillStyle = '#0b1114'; ctx.beginPath(); ctx.arc(0, 0, r, 0, 7); ctx.fill();
+  ctx.shadowColor = col; ctx.shadowBlur = 10; ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, r - 2, 0, 7); ctx.stroke();
+  const px = Math.sin(t * 0.9) * r * 0.25, py = Math.cos(t * 0.7) * r * 0.15;
+  ctx.fillStyle = col;
+  if (mask) { const q = r * 0.26; ctx.fillRect(px - q, py - q, q * 2, q * 2); }                      // square pupil: not MERIT anymore
+  else { ctx.beginPath(); ctx.arc(px, py, r * (other ? 0.22 + 0.08 * Math.sin(t * 30) : 0.32), 0, 7); ctx.fill(); }
+  ctx.restore();
+}
+function drawVoiceBox(ys, t) {
+  const s = S.say; if (!s) return ys;
+  const roomW = VIEW_COLS * SC, bw = Math.min(520, roomW - 40), bx = OX + roomW / 2 - bw / 2;
+  ctx.save(); ctx.font = (s.voice === 'other' ? 'italic ' : '') + '600 13px -apple-system,system-ui,sans-serif';
+  const vio = s.voice === 'other' || s.voice === 'margin';
+  const n = measureLines(s.text, bw - 64), h = 18 + n * 17;
+  const life = s.text.length / 38 + 3.4, a = Math.min(1, s.t / 0.2, (life - s.t) / 0.4);
+  ctx.globalAlpha = Math.max(0, a);
+  const other = s.voice === 'other';
+  ctx.fillStyle = vio ? 'rgba(26,14,40,0.92)' : 'rgba(10,22,24,0.9)'; roundRect(bx, ys, bw, h, 12); ctx.fill();
+  ctx.strokeStyle = vio ? 'rgba(180,140,255,0.55)' : 'rgba(72,224,176,0.45)'; ctx.lineWidth = 1; ctx.stroke();
+  drawEye(bx + 22, ys + h / 2, 12, s.voice, t);
+  ctx.textBaseline = 'middle';
+  richText(s.text, bx + 44, ys + 17, bw - 64, 17, vio ? '#d8c4ff' : '#d8f5ea', 'left', Math.floor(s.t * 38), t, '#b48cff');
+  ctx.restore();
+  return ys + h + 6;
+}
+
+// ---------- State ----------
+const S = {
+  room: 0, grid: [], portals: [null, null], fixed: [false, false],
+  player: null, crates: [], buttons: [], doorsOpen: false,
+  color: 0, shots: 0, time: 0, mode: 'card', cardKind: 'intro',
+  fx: [], deathFlash: 0, showHint: false, hintStep: 0, hintView: 0, hintsUsed: 0, hintRoom: -1, stuckT: 0, roomDeaths: 0, unlocked: 1, best: {},
+};
+try { const sv = JSON.parse(localStorage.getItem('momentumlabs25') || '{}'); S.tts = !!sv.tts;
+  S.best = sv.best || {}; } catch (e) {}
+S.unlocked = ROOMS.length; // prototype: every room open for testing
+function save() { try { localStorage.setItem('momentumlabs25', JSON.stringify({ unlocked: S.unlocked, best: S.best, tts: !!S.tts })); } catch (e) {} }
+
+const input = { move: 0, jump: false, jumpHeld: false };
+
+function cell(x, y) {
+  if (x < 0 || y < 0 || x >= COLS || y >= ROWS) return '#';
+  return S.grid[y][x];
+}
+const LASER_DIRS = { '>': [1, 0], '<': [-1, 0], 'v': [0, 1], '^': [0, -1] };
+const BRIDGE_DIRS = { '}': [1, 0], '{': [-1, 0] };
+// Angled panels: L = solid lower-left triangle (face points up-right), J = solid lower-right (face up-left)
+function isWedge(ch) { return ch === 'L' || ch === 'J'; }
+const RT = Math.SQRT1_2;
+function diagPortal(tx, ty) {
+  const L = cell(tx, ty) === 'L';
+  return { diag: true, nx: L ? RT : -RT, ny: -RT, cx: tx + 0.5, cy: ty + 0.5, half: 0.7071, tx, ty };
+}
+function isBlockCh(ch) { return ch === '#' || ch === 'W' || ch === 'R' || ch === 'O' || !!LASER_DIRS[ch] || !!BRIDGE_DIRS[ch]; }
+function solidFor(ch, isCrate) {
+  if (isBlockCh(ch) || ch === 'g') return true;
+  if (ch === 'D') return !S.doorsOpen;
+  if (ch === 'K') return !S.kOpen;                 // MERIT's door: open only while you carry her
+  if (ch === '|') return isCrate;
+  return false;
+}
+function shotStops(ch) { return isBlockCh(ch) || (ch === 'D' && !S.doorsOpen) || (ch === 'K' && !S.kOpen); }
+const beamStops = ch => shotStops(ch) || isWedge(ch); // glass, fields and acid let light through
+
+function loadRoom(i) {
+  const R = ROOMS[i];
+  COLS = R.map[0].length; ROWS = R.map.length; S.overview = false;
+  S.room = i; S.grid = []; S.crates = []; S.turrets = []; S.drones = []; S.buttons = []; S.coreSaid = 0; S.portals = [null, null]; S.fixed = [false, false];
+  S.fx = []; S.toast = null; S.say = null; S.sayQ = []; S.whisperT = 0; S.taken = false; S.portalOpened = false; S.fieldSaid = false; S.cardT = 0; S.shots = 0; S.time = 0; S.color = 0;
+  S.swPads = []; S.swCells = []; S.swOn = false; S.swMask = new Set();
+  S.showHint = false; if (S.hintRoom !== i) { S.hintRoom = i; S.hintStep = 0; S.hintView = 0; S.hintsUsed = 0; S.stuckT = 0; S.roomDeaths = 0; S.showHint = false; } // hints and the stuck timer survive deaths and restarts in the same room
+  let spawn = { x: 2, y: 10 };
+  for (let y = 0; y < ROWS; y++) {
+    const row = [];
+    for (let x = 0; x < COLS; x++) {
+      let ch = R.map[y][x] || ' ';
+      if (ch === 'P') { spawn = { x, y }; ch = ' '; }
+      if (ch === 'C') { S.crates.push(makeCrate(x, y)); ch = ' '; }
+      if (ch === 'M') { const c = makeCrate(x, y); c.core = true; S.crates.push(c); ch = ' '; }               // MERIT's core
+      if (ch === 'X' || ch === 'x') { const c = makeCrate(x, y); c.mirror = true; c.mface = c.home.face = ch === 'X' ? 1 : -1; S.crates.push(c); ch = ' '; } // reflector cube
+      if (ch === '=') S.swPads.push({ x, y, down: false });                                                  // switch pad
+      if (ch === '!' || ch === '%' || ch === '&') { S.swCells.push({ x, y, k: ch }); S.swMask.add(x + ',' + y); ch = ch === '!' ? '|' : ch === '%' ? '#' : 'W'; } // switched field / panels
+      if (ch === 'H' || ch === 'h') { S.drones.push({ x: x + 0.5, y: y + 0.5, w: 0.8, h: 0.62, vx: 0, vy: 0, onGround: false, home: { x, y }, face: ch === 'h' ? 1 : -1, state: 'patrol', t: 0, dead: false, cool: 0, drone: true }); ch = ' '; }
+      if (ch === 'A' || ch === 'a') { S.turrets.push({ home: { x, y, face: ch === 'A' ? 1 : -1 }, x: x + 0.5, y: y + 1 - 0.75, w: 0.6, h: 1.5, vx: 0, vy: 0, onGround: false, crate: false, turret: true, assoc: true, patrol: true, pause: 0, walk: 0, face: ch === 'A' ? 1 : -1, tipped: false, dead: false, lock: 0, cool: 0 }); ch = ' '; }
+      if (ch === 'Q' || ch === 'Z') { const L = S.buttons.find(q => q.y === y && q.x === x - 1); S.buttons.push({ x, y, down: false, pad: L ? L.pad : S.buttons.length, core: true, power: ch === 'Z' }); }
+      if (ch === 'S' || ch === 's') { S.turrets.push({ x: x + 0.5, y: y + 1 - 0.55, w: 0.55, h: 1.1, vx: 0, vy: 0, onGround: false, crate: false, turret: true, patrol: true, pause: 0, walk: 0, face: ch === 'S' ? -1 : 1, tipped: false, dead: false, lock: 0, cool: 0 }); ch = ' '; }
+      if (ch === 'T' || ch === 't') { S.turrets.push({ x: x + 0.5, y: y + 1 - 0.55, w: 0.55, h: 1.1, vx: 0, vy: 0, onGround: false, crate: false, turret: true, face: ch === 'T' ? -1 : 1, tipped: false, dead: false, lock: 0, cool: 0 }); ch = ' '; }
+      if (ch === '_') { const L = S.buttons.find(q => q.y === y && q.x === x - 1); S.buttons.push({ x, y, down: false, pad: L ? L.pad : S.buttons.length }); }
+      row.push(ch);
+    }
+    S.grid.push(row);
+  }
+  S.spawn = spawn;
+  S.emitters = []; S.rgroup = []; S.groups = 0; S.beams = []; S.bridges = []; S.lit = new Set();
+  for (let y = 0; y < ROWS; y++) { S.rgroup.push(new Array(COLS).fill(-1)); }
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    const ch = S.grid[y][x];
+    if (LASER_DIRS[ch]) S.emitters.push({ x, y, d: LASER_DIRS[ch], laser: true });
+    if (BRIDGE_DIRS[ch]) S.emitters.push({ x, y, d: BRIDGE_DIRS[ch], laser: false });
+    if (ch === 'R' && S.rgroup[y][x] < 0) { // flood-fill touching receiver cells into one receiver
+      const g = S.groups++, st = [[x, y]];
+      while (st.length) { const [a, b] = st.pop(); if (cell(a, b) !== 'R' || S.rgroup[b][a] >= 0) continue; S.rgroup[b][a] = g; st.push([a + 1, b], [a - 1, b], [a, b + 1], [a, b - 1]); }
+    }
+  }
+  S.player = { x: spawn.x + 0.5, y: spawn.y + 1 - PLAYER_H / 2, w: PLAYER_W, h: PLAYER_H, vx: 0, vy: 0,
+    onGround: false, facing: 1, carry: null, cool: 0, aim: 0, walk: 0, crate: false };
+  (R.fixed || []).forEach(f => { S.portals[f.color] = f.diag ? diagPortal(f.tx, f.ty) : portalFromFace(f.tx, f.ty, f.nx, f.ny); S.fixed[f.color] = true; });
+  if (R.onlyBlue) S.color = 0;
+  S.camX = camClamp(S.player.x - VIEW_COLS / 2);
+  S.doorsOpen = false; S.kOpen = false; S.awake = false; S.kToastT = 0; S.homeOn = null;
+  S.kCells = []; for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) if (S.grid[y][x] === 'K') S.kCells.push({ x, y });
+  buildStatic();
+}
+function camClamp(x) { return Math.max(0, Math.min(Math.max(0, COLS - VIEW_COLS), x)); }
+function updateCamera(dt) {
+  if (COLS <= VIEW_COLS) { S.camX = 0; return; }
+  // lead the camera the way you face, even standing still, so targets ahead of you stay on screen
+  const p = S.player, want = Math.abs(p.vx) > 1 ? Math.max(-6, Math.min(6, p.vx * 0.8)) : (p.facing || 1) * 5;
+  S.camLead = (S.camLead || 0) + (want - (S.camLead || 0)) * Math.min(1, dt * 2.5); const look = S.camLead;
+  const target = camClamp(p.x - VIEW_COLS / 2 + look);
+  S.camX += (target - S.camX) * Math.min(1, dt * 4);
+}
+function makeCrate(x, y) {
+  return { x: x + 0.5, y: y + 1 - CRATE_S / 2, w: CRATE_S, h: CRATE_S, vx: 0, vy: 0, onGround: false,
+    home: { x, y }, cool: 0, crate: true, carried: false };
+}
+function resetCrate(c) {
+  const core = c.core, mir = c.mirror, f = c.home.face, n = makeCrate(c.home.x, c.home.y); Object.assign(c, n); c.core = core; if (mir) { c.mirror = true; c.mface = c.home.face = f; }
+  if (core) say(pick(CORE_LINES.hurt));
+  addFx('fizzle', c.x, c.y);
+}
+
+// ---------- Portals ----------
+// A portal sits on the face of solid tile(s). For a wall face, nx=±1 and it spans y0..y0+2.
+// For floor/ceiling, ny=±1 (normal points into the room) and it spans x0..x0+2.
+function portalFromFace(tx, ty, nx, ny) {
+  if (nx) { const fx = tx + (nx > 0 ? 1 : 0); return { nx, ny: 0, fx, a0: ty, cx: fx, cy: ty + 1, tx, half: 1 }; }
+  const fy = ty + (ny > 0 ? 1 : 0); return { nx: 0, ny, fy, a0: tx, cx: tx + 1, cy: fy, ty, half: 1 };
+}
+function validSpan(tx, ty, nx, ny) {
+  for (let k = 0; k < 2; k++) {
+    const x = nx ? tx : tx + k, y = nx ? ty + k : ty;
+    if (cell(x, y) !== 'W') return false;
+    const fc = cell(x + nx, y + ny);
+    if (solidFor(fc, false) || fc === 'D' || fc === 'K' || isWedge(fc)) return false;
+  }
+  return true;
+}
+function overlapsOther(p, color) {
+  const o = S.portals[1 - color]; if (!o) return false;
+  if (o.diag || p.diag) return !!(o.diag && p.diag && o.tx === p.tx && o.ty === p.ty);
+  if (o.nx !== p.nx || o.ny !== p.ny) return false;
+  if (p.nx && o.fx !== p.fx) return false;
+  if (p.ny && o.fy !== p.fy) return false;
+  return Math.abs(o.a0 - p.a0) < 2;
+}
+// Raycast through the grid (DDA). Returns {x,y,ch,nx,ny,tx,ty,along}
+function raycast(ox, oy, dx, dy, maxD = 160) {
+  const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
+  let mx = Math.floor(ox), my = Math.floor(oy);
+  const stepX = dx > 0 ? 1 : -1, stepY = dy > 0 ? 1 : -1;
+  const tdx = dx ? Math.abs(1 / dx) : 1e9, tdy = dy ? Math.abs(1 / dy) : 1e9;
+  let tmx = dx ? ((dx > 0 ? mx + 1 - ox : ox - mx) * tdx) : 1e9;
+  let tmy = dy ? ((dy > 0 ? my + 1 - oy : oy - my) * tdy) : 1e9;
+  let t = 0, side = 0;
+  for (let i = 0; i < 600 && t < maxD; i++) {
+    if (tmx < tmy) { t = tmx; tmx += tdx; mx += stepX; side = 0; }
+    else { t = tmy; tmy += tdy; my += stepY; side = 1; }
+    const ch = cell(mx, my);
+    if (isWedge(ch)) { const h = wedgeHit(ch, mx, my, ox, oy, dx, dy, t, side, stepX, stepY); if (h) return h; continue; }
+    if (shotStops(ch)) {
+      const hx = ox + dx * t, hy = oy + dy * t;
+      if (side === 0) return { x: hx, y: hy, ch, tx: mx, ty: my, nx: -stepX, ny: 0, along: hy };
+      return { x: hx, y: hy, ch, tx: mx, ty: my, nx: 0, ny: -stepY, along: hx };
+    }
+  }
+  return null;
+}
+// A ray entering a wedge cell: solid sides are plain steel; the open sides lead to the angled face.
+function wedgeHit(ch, mx, my, ox, oy, dx, dy, t, side, stepX, stepY) {
+  const L = ch === 'L';
+  const solidSide = (side === 1 && stepY < 0) || (side === 0 && (L ? stepX > 0 : stepX < 0));
+  const hx0 = ox + dx * t, hy0 = oy + dy * t;
+  if (solidSide) return side === 0 ? { x: hx0, y: hy0, ch: '#', tx: mx, ty: my, nx: -stepX, ny: 0, along: hy0 } : { x: hx0, y: hy0, ch: '#', tx: mx, ty: my, nx: 0, ny: -stepY, along: hx0 };
+  const den = L ? dy - dx : dx + dy; if (Math.abs(den) < 1e-9) return null;
+  const td = L ? ((ox - mx) - (oy - my)) / den : (1 - (ox - mx) - (oy - my)) / den;
+  if (td < t - 1e-6) return null;
+  const hx = ox + dx * td, hy = oy + dy * td;
+  if (hx < mx - 1e-6 || hx > mx + 1 + 1e-6 || hy < my - 1e-6 || hy > my + 1 + 1e-6) return null;
+  return { x: hx, y: hy, ch, tx: mx, ty: my, diag: true };
+}
+// Where a shot that hits a white face puts its portal (null if it can't open there)
+function placeFor(hit, color) {
+  if (!hit || hit.diag || hit.ch !== 'W') return null;
+  const c = Math.floor(hit.along), frac = hit.along - c;
+  for (const a0 of (frac < 0.5 ? [c - 1, c] : [c, c - 1])) {
+    const tx = hit.nx ? hit.tx : a0, ty = hit.nx ? a0 : hit.ty;
+    if (!validSpan(tx, ty, hit.nx, hit.ny)) continue;
+    const portal = portalFromFace(tx, ty, hit.nx, hit.ny);
+    if (overlapsOther(portal, color)) continue;
+    return portal;
+  }
+  return null;
+}
+// Aim help: a fingertip is wider than a pixel. If the exact line misses, but a line through a point within
+// AIM_R of the tap reaches a white panel you can see, the portal opens where that line lands, nearest the tap first.
+const AIM_R = 0.7;
+function planShot(ox, oy, wx, wy, color) {
+  let dx = wx - ox, dy = wy - oy;
+  if (Math.hypot(dx, dy) < 0.05) { dx = S.player.facing; dy = 0; wx = ox + dx; wy = oy; }
+  const hit = raycast(ox, oy, dx, dy);
+  if (hit && hit.diag) return { hit, diag: true };
+  const portal = placeFor(hit, color);
+  if (portal) return { hit, portal };
+  let best = null, bd = AIM_R + 0.3;
+  for (let r = 0.1; r <= AIM_R + 1e-6; r += 0.1) for (let k = 0; k < 16; k++) {
+    const a = k / 16 * Math.PI * 2, h = raycast(ox, oy, wx + Math.cos(a) * r - ox, wy + Math.sin(a) * r - oy), pt = placeFor(h, color);
+    if (!pt) continue;
+    const d = Math.hypot(h.x - wx, h.y - wy); if (d < bd - 1e-9) { bd = d; best = { hit: h, portal: pt, assisted: true }; }
+  }
+  return best || { hit };
+}
+function openPortal(color, portal) {
+  S.portals[color] = portal; S.shots++; if (!S.portalOpened) { S.portalOpened = true; if (MERIT[S.room] && MERIT[S.room].whisper) S.whisperT = 0.9; } sfx(color ? 'shootO' : 'shootB');
+  addFx('open', portal.cx, portal.cy, { color });
+  if (!ROOMS[S.room].onlyBlue && !S.fixed[1 - color]) S.color = 1 - color; // auto-alternate
+}
+function firePortal(color, wx, wy) {
+  const p = S.player;
+  if (ROOMS[S.room].onlyBlue && color === 1) color = 0;
+  if (S.fixed[color]) { sfx('fizzle'); return false; }
+  const ox = p.x + p.facing * 0.2, oy = p.y - 0.15;
+  let dx = wx - ox, dy = wy - oy;
+  if (Math.hypot(dx, dy) < 0.05) { dx = p.facing; dy = 0; }
+  p.aim = Math.atan2(dy, dx); if (Math.abs(dx) > 0.05) p.facing = dx > 0 ? 1 : -1;
+  const plan = planShot(ox, oy, wx, wy, color), hit = plan.hit;
+  p.shotAt = S.time;
+  if (!hit) { sfx('fizzle'); return false; }
+  addFx('beam', ox, oy, { x2: hit.x, y2: hit.y, color });
+  if (plan.diag) {
+    const dp = diagPortal(hit.tx, hit.ty), sx = Math.sign(dp.nx);
+    const clear = [[hit.tx + sx, hit.ty], [hit.tx, hit.ty - 1], [hit.tx + sx, hit.ty - 1]].every(([a, b]) => { const c2 = cell(a, b); return !solidFor(c2, false) && !isWedge(c2) && c2 !== 'D' && c2 !== 'K'; });
+    if (clear && !overlapsOther(dp, color)) { openPortal(color, dp); return true; }
+    addFx('spark', hit.x, hit.y, { color }); sfx('fizzle'); return false;
+  }
+  if (plan.portal) { openPortal(color, plan.portal); return true; }
+  addFx('spark', hit.x, hit.y, { color }); sfx('fizzle'); return false;
+}
+
+// rotate vector so that direction a maps onto direction b (both unit, axis-aligned)
+function rotMap(ax, ay, bx, by, vx, vy) {
+  const c = ax * bx + ay * by, s = ax * by - ay * bx;
+  return [c * vx - s * vy, s * vx + c * vy];
+}
+// Map a vector through a portal pair. Same-facing portals act as a mirror (sideways motion kept);
+// opposite-facing pass straight through; perpendicular ones rotate 90 degrees.
+function mapVec(from, to, vx, vy) {
+  if (Math.abs(from.nx - to.nx) < 1e-6 && Math.abs(from.ny - to.ny) < 1e-6) { const d = vx * to.nx + vy * to.ny; return [vx - 2 * d * to.nx, vy - 2 * d * to.ny]; }
+  return rotMap(-from.nx, -from.ny, to.nx, to.ny, vx, vy);
+}
+function teleport(e, from, to) {
+  // incoming travel direction is -from.normal; outgoing is to.normal
+  const ax = -from.nx, ay = -from.ny, bx = to.nx, by = to.ny;
+  let [vx, vy] = mapVec(from, to, e.vx, e.vy);
+  // tangent offset along the face
+  const tinX = -from.ny, tinY = from.nx;
+  const t = (e.x - from.cx) * tinX + (e.y - from.cy) * tinY;
+  const [toutX, toutY] = mapVec(from, to, tinX, tinY);
+  const halfAlong = Math.abs(toutX) * e.w / 2 + Math.abs(toutY) * e.h / 2;
+  const lim = Math.max(0, (to.half || 1) - halfAlong - 0.02);
+  const tc = Math.max(-lim, Math.min(lim, t));
+  const halfOut = Math.abs(bx) * e.w / 2 + Math.abs(by) * e.h / 2;
+  e.x = to.cx + toutX * tc + bx * (halfOut + 0.04);
+  e.y = to.cy + toutY * tc + by * (halfOut + 0.04);
+  const minOut = by < 0 ? 4 : 2.5;
+  const vm = vx * bx + vy * by;
+  if (vm < minOut) { vx += bx * (minOut - vm); vy += by * (minOut - vm); }
+  const sp = Math.hypot(vx, vy); if (sp > 40) { vx *= 40 / sp; vy *= 40 / sp; }
+  e.vx = vx; e.vy = vy; e.cool = 0.05; e.onGround = false;
+  if (e.turret && !e.assoc && Math.abs(vx) > 0.5) e.face = vx > 0 ? 1 : -1;   // a turret comes out looking the way it flies
+  if (e.drone) { e.state = 'stunned'; e.t = 0; }
+  if (e === S.player) for (const d of S.drones || []) if (d.state === 'chase') { d.state = 'lost'; d.t = 0; }
+  if (e.core && S.time - (S.coreSaid || -9) > 5 && S.room >= RI('Cold Storage')) { S.coreSaid = S.time; say(pick(CORE_LINES.trip)); }
+  if (!e.crate && Math.abs(vx) > 0.5) e.facing = vx > 0 ? 1 : -1;
+  addFx('ring', to.cx, to.cy, { color: S.portals[0] === to ? 0 : 1 });
+  sfx('warp');
+  if (e === S.player && Math.hypot(e.vx, e.vy) > 9) e.fling = 1.2;
+}
+function bothPortals() { return S.portals[0] && S.portals[1]; }
+
+// ---------- Physics ----------
+function overlapSolid(e, x, y) {
+  const x0 = Math.floor(x - e.w / 2 + 1e-4), x1 = Math.floor(x + e.w / 2 - 1e-4);
+  const y0 = Math.floor(y - e.h / 2 + 1e-4), y1 = Math.floor(y + e.h / 2 - 1e-4);
+  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++)
+    if (solidFor(cell(tx, ty), e.crate)) return { x0: tx, x1: tx + 1, y0: ty, y1: ty + 1 };
+  for (const r of S.bridges) {
+    if (boxHit(r, x, y, e) && !boxHit(r, e.x, e.y, e)) return r; // can't get stuck inside a bridge that appeared on you
+  }
+  return null;
+}
+function boxHit(r, x, y, e) { return x + e.w / 2 > r.x0 && x - e.w / 2 < r.x1 && y + e.h / 2 > r.y0 && y - e.h / 2 < r.y1; }
+function tryPortal(e, axis, nx, ny) {
+  if (!bothPortals() || e.cool > 0) return false;
+  for (let i = 0; i < 2; i++) {
+    const p = S.portals[i];
+    if (p.diag) continue;
+    if (axis === 'x' && p.nx) {
+      if (e.vx * p.nx >= 0) continue;
+      if (Math.abs(e.y - p.cy) > 0.9) continue;
+      const edgeOld = e.x - p.nx * e.w / 2, edgeNew = nx - p.nx * e.w / 2;
+      if ((edgeOld - p.fx) * p.nx >= -0.02 && (edgeNew - p.fx) * p.nx < 0) { teleport(e, p, S.portals[1 - i]); return true; }
+    } else if (axis === 'y' && p.ny) {
+      if (e.vy * p.ny >= 0) continue;
+      if (Math.abs(e.x - p.cx) > 0.9) continue;
+      const edgeOld = e.y - p.ny * e.h / 2, edgeNew = ny - p.ny * e.h / 2;
+      if ((edgeOld - p.fy) * p.ny >= -0.02 && (edgeNew - p.fy) * p.ny < 0) { teleport(e, p, S.portals[1 - i]); return true; }
+    }
+  }
+  return false;
+}
+// Diagonal portals: trigger when the entity's leading corner crosses the angled face.
+function tryDiag(e, nx, ny) {
+  if (!bothPortals() || e.cool > 0) return false;
+  for (let i = 0; i < 2; i++) {
+    const p = S.portals[i]; if (!p.diag) continue;
+    if (e.vx * p.nx + e.vy * p.ny >= 0) continue;
+    if (Math.abs((e.x - p.cx) * -p.ny + (e.y - p.cy) * p.nx) > 0.75) continue;
+    const ox = -Math.sign(p.nx) * e.w / 2, oy = -Math.sign(p.ny) * e.h / 2;
+    // the touching corner must land on the panel itself, not just its extended line
+    if (Math.abs((e.x + ox - p.cx) * -p.ny + (e.y + oy - p.cy) * p.nx) > 0.6) continue;
+    const dOld = (e.x + ox - p.cx) * p.nx + (e.y + oy - p.cy) * p.ny;
+    const dNew = (nx + ox - p.cx) * p.nx + (ny + oy - p.cy) * p.ny;
+    if (dOld >= -0.08 && dNew < 0.02) { teleport(e, p, S.portals[1 - i]); return true; }
+  }
+  return false;
+}
+// Ramps: keep the entity's bottom corner on the slope; the tall side acts as a wall.
+function resolveWedges(e) {
+  const x0 = Math.floor(e.x - e.w / 2), x1 = Math.floor(e.x + e.w / 2), y0 = Math.floor(e.y - e.h / 2), y1 = Math.floor(e.y + e.h / 2);
+  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+    const ch = cell(tx, ty); if (!isWedge(ch)) continue;
+    const L = ch === 'L', bottom = e.y + e.h / 2, top = e.y - e.h / 2;
+    if (top >= ty + 1 || bottom <= ty) continue;
+    const wallSide = L ? e.x < tx : e.x > tx + 1;
+    if (wallSide) { // hitting the vertical back of the ramp
+      if (bottom - ty > 0.1) { if (L) { e.x = tx - e.w / 2 - 1e-3; if (e.vx > 0) e.vx = 0; } else { e.x = tx + 1 + e.w / 2 + 1e-3; if (e.vx < 0) e.vx = 0; } }
+      else { e.y = ty - e.h / 2 - 1e-3; if (e.vy > 0) e.vy = 0; e.onGround = true; }
+      continue;
+    }
+    const cx = L ? e.x - e.w / 2 : e.x + e.w / 2, xs = Math.max(tx, Math.min(tx + 1, cx));
+    const surf = L ? ty + (xs - tx) : ty + 1 - (xs - tx);
+    const pen = bottom - surf;
+    if (pen > 0) { e.y -= pen + 1e-3; if (e.vy > 0) e.vy = 0; e.onGround = true; }
+  }
+}
+function moveEntity(e, dt) {
+  e.cool = Math.max(0, e.cool - dt);
+  if (tryDiag(e, e.x + e.vx * dt, e.y + e.vy * dt)) return;
+  // X axis
+  let nx = e.x + e.vx * dt;
+  if (tryPortal(e, 'x', nx, e.y)) return;
+  const hx = overlapSolid(e, nx, e.y);
+  if (hx) {
+    nx = e.vx > 0 ? hx.x0 - e.w / 2 - 1e-3 : hx.x1 + e.w / 2 + 1e-3;
+    e.vx = 0;
+    if (overlapSolid(e, nx, e.y)) nx = e.x; // safety
+  }
+  e.x = nx;
+  // Y axis
+  let ny = e.y + e.vy * dt;
+  if (tryPortal(e, 'y', e.x, ny)) return;
+  e.onGround = false;
+  const hy = overlapSolid(e, e.x, ny);
+  if (hy) {
+    if (e.vy > 0) { ny = hy.y0 - e.h / 2 - 1e-3; e.onGround = true; }
+    else ny = hy.y1 + e.h / 2 + 1e-3;
+    e.vy = 0;
+    if (overlapSolid(e, e.x, ny)) ny = e.y;
+  } else if (!e.crate && e.vy >= 0) {
+    // stand on crates (one-way from above)
+    for (const c of S.crates) {
+      if (c.carried) continue;
+      if (Math.abs(e.x - c.x) < (e.w + c.w) / 2 - 0.05) {
+        const top = c.y - c.h / 2, oldB = e.y + e.h / 2, newB = ny + e.h / 2;
+        if (oldB <= top + 0.02 && newB >= top) { ny = top - e.h / 2 - 1e-3; e.vy = 0; e.onGround = true; break; }
+      }
+    }
+  }
+  e.y = ny;
+  resolveWedges(e);
+}
+function overlapsCells(e, pred, inset = 0) {
+  const x0 = Math.floor(e.x - e.w / 2 + inset), x1 = Math.floor(e.x + e.w / 2 - inset);
+  const y0 = Math.floor(e.y - e.h / 2 + inset), y1 = Math.floor(e.y + e.h / 2 - inset);
+  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) if (pred(cell(tx, ty), tx, ty)) return { tx, ty };
+  return null;
+}
+
+function stepPlayer(dt) {
+  const p = S.player;
+  const m = input.move;
+  // jump buffer (pressed a moment early) + coyote time (pressed just after leaving a ledge)
+  if (input.jump) { p.jumpBuf = 0.15; input.jump = false; }
+  p.jumpBuf = Math.max(0, (p.jumpBuf || 0) - dt);
+  p.coyote = p.onGround ? 0.1 : Math.max(0, (p.coyote || 0) - dt);
+  p.fling = p.onGround ? 0 : Math.max(0, (p.fling || 0) - dt);
+  if (p.jumpBuf > 0 && p.coyote > 0) { p.vy = -JUMP_V; p.onGround = false; p.jumpBuf = 0; p.coyote = 0; sfx('jump'); }
+  if (p.onGround) {
+    if (m) {
+      const target = m * RUN;
+      if (Math.abs(p.vx) > RUN && Math.sign(p.vx) === Math.sign(m)) p.vx = Math.sign(p.vx) * Math.max(RUN, Math.abs(p.vx) - GROUND_FRIC * 0.6 * dt);
+      else if (p.vx < target) p.vx = Math.min(target, p.vx + GROUND_ACC * dt);
+      else if (p.vx > target) p.vx = Math.max(target, p.vx - GROUND_ACC * dt);
+      p.facing = m > 0 ? 1 : -1;
+    } else {
+      const d = GROUND_FRIC * dt; p.vx = Math.abs(p.vx) <= d ? 0 : p.vx - Math.sign(p.vx) * d;
+    }
+  } else {
+    if (m) {
+      // after a fast portal fling, pulling against it barely steers (keeps flings from being cancelled by a held stick)
+      if (p.vx * m < RUN) p.vx += m * AIR_ACC * dt * (p.fling > 0 && p.vx * m < -3 ? 0.15 : 1);
+      p.facing = m > 0 ? 1 : -1;
+    } else if (Math.abs(p.vx) <= RUN + 0.01) {
+      const d = AIR_DRAG * dt; p.vx = Math.abs(p.vx) <= d ? 0 : p.vx - Math.sign(p.vx) * d;
+    }
+  }
+  input.jump = false;
+  p.vy = Math.min(TERMINAL, p.vy + G * dt);
+  const wasGround = p.onGround, vyPrev = p.vy;
+  moveEntity(p, dt);
+  if (!wasGround && p.onGround && vyPrev > 9) p.landT = 0.14;
+  p.landT = Math.max(0, (p.landT || 0) - dt);
+  p.walk += Math.abs(p.vx) * dt;
+  // carried crate follows
+  if (p.carry) {
+    const c = p.carry;
+    c.x = p.x + p.facing * 0.72; c.y = p.y + p.h / 2 - 0.25 - c.h / 2; c.vx = p.vx; c.vy = p.vy;
+    if (overlapsCells(c, ch => ch === '|', 0.05)) { p.carry = null; c.carried = false; resetCrate(c); sfx('fizzle'); }
+  }
+  // grill wipes portals
+  if (overlapsCells(p, ch => ch === '|', 0.1)) {
+    let wiped = false;
+    for (let i = 0; i < 2; i++) if (S.portals[i] && !S.fixed[i]) { addFx('fizzle', S.portals[i].cx, S.portals[i].cy); S.portals[i] = null; wiped = true; }
+    if (wiped) { sfx('fizzle'); S.color = 0; S.toast = { text: 'The field erased your portals', t: 2.4 }; if (!S.fieldSaid) { S.fieldSaid = true; say(FIELD_LINE); } }
+  }
+  // acid
+  if (overlapsCells(p, (ch, tx, ty) => ch === '~' && p.y + p.h / 2 > ty + 0.3)) return die('acid');
+  // exit
+  if (overlapsCells(p, ch => ch === 'E', 0.15)) { if (!S.kCells.length || (p.carry && p.carry.core)) return winRoom(); if (!S.toast) S.toast = { text: 'Bring MERIT with you', t: 2 }; }
+  if (p.y > ROWS + 3) return die('fall');
+}
+function lineClear(x1, y1, x2, y2, ignore, seeFields) {
+  const n = Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 0.15);
+  for (let k = 1; k < n; k++) {
+    const x = x1 + (x2 - x1) * k / n, y = y1 + (y2 - y1) * k / n, c = cell(Math.floor(x), Math.floor(y));
+    if (solidFor(c, !seeFields) || isWedge(c)) return false; // glass blocks a turret's view (drones see through fields)
+    for (const e of S.crates) if (e !== ignore && Math.abs(x - e.x) < e.w / 2 && Math.abs(y - e.y) < e.h / 2) return false;
+  }
+  return true;
+}
+function stepTurrets(dt) {
+  const p = S.player;
+  for (const tr of S.turrets) {
+    if (tr.dead && tr.assoc && tr.respawn > 0 && (tr.respawn -= dt) <= 0) {        // the dispenser prints another one
+      Object.assign(tr, { x: tr.home.x + 0.5, y: tr.home.y + 1 - 0.75, vx: 0, vy: 0, face: tr.home.face, dead: false, zap: false, pause: 0, onGround: false }); addFx('ring', tr.x, tr.y, { color: 1 });
+    }
+    if (tr.dead) continue;
+    const vyBefore = tr.vy;
+    tr.vy = Math.min(TERMINAL, tr.vy + G * dt);
+    if (tr.assoc) { stepAssociate(tr, dt); continue; }
+    if (tr.onGround && tr.patrol && !tr.tipped) {
+      // patrol: walk, stop to aim when it spots you, pause and turn at walls and ledges
+      if (tr.pause > 0) { tr.vx = 0; tr.pause -= dt; if (tr.pause <= 0) tr.face *= -1; }
+      else if (tr.lock > 0) tr.vx = 0;
+      else {
+        const ahead = cell(Math.floor(tr.x + tr.face * (tr.w / 2 + 0.12)), Math.floor(tr.y));
+        const under = cell(Math.floor(tr.x + tr.face * (tr.w / 2 + 0.05)), Math.floor(tr.y + tr.h / 2 + 0.2));
+        const wall = solidFor(ahead, true) || isWedge(ahead) || ahead === '~', edge = !(solidFor(under, true) || isWedge(under));
+        if (wall || edge) { tr.pause = 0.8; tr.vx = 0; } else tr.vx = tr.face * 1.4;
+      }
+      tr.walk += Math.abs(tr.vx) * dt;
+    } else if (tr.onGround) { const d = 30 * dt; tr.vx = Math.abs(tr.vx) <= d ? 0 : tr.vx - Math.sign(tr.vx) * d; }
+    moveEntity(tr, dt);
+    if (overlapsCells(tr, (ch, tx, ty) => (ch === '~' && tr.y + tr.h / 2 > ty + 0.3) || ch === '|', 0.05) || tr.y > ROWS + 3 || tr.zap) { tr.dead = true; addFx('fizzle', tr.x, tr.y); sfx('fizzle'); if (!S.turretSaid && tr.zap) { S.turretSaid = true; } continue; }
+    if (tr.tipped || !tr.onGround) { tr.lock = 0; continue; }   // a falling turret can't aim
+    // bumping into one, or trying to hop over it, gets you shot on the spot
+    if (S.mode === 'play' && Math.abs(p.x - tr.x) < (p.w + tr.w) / 2 + 0.25 && Math.abs(p.y - tr.y) < (p.h + tr.h) / 2 + 1.3 && lineClear(tr.x, tr.y - 0.3, p.x, p.y, null)) { sfx('shot'); return die('sentry'); }
+    const ex = tr.x + tr.face * 0.15, ey = tr.y - 0.3, dx = p.x - ex, dy = p.y - 0.2 - ey;
+    // sight cone ±28°, 15 tiles; walls, glass and crates (even one you're carrying) block it
+    const sees = dx * tr.face > 0 && Math.abs(dx) < 15 && Math.abs(dy) < Math.abs(dx) * 0.53 && lineClear(ex, ey, p.x, p.y - 0.2, null);
+    if (sees) { if (tr.lock === 0) sfx('beep'); tr.lock += dt; if (tr.lock >= 0.7) { sfx('shot'); return die('sentry'); } }
+    else tr.lock = Math.max(0, tr.lock - dt * 2);
+  }
+}
+function stepAssociate(a, dt) {
+  // a robot trained on your recordings: walks the route it was shown, turns only at walls, fears nothing
+  a.vy = Math.min(TERMINAL, a.vy + G * dt);
+  if (a.onGround) {
+    if (a.pause > 0) { a.vx = 0; a.pause -= dt; if (a.pause <= 0) a.face *= -1; }
+    else {
+      const ahead = cell(Math.floor(a.x + a.face * (a.w / 2 + 0.12)), Math.floor(a.y + 0.4));
+      if (solidFor(ahead, false) || isWedge(ahead)) { a.pause = 0.35; a.vx = 0; } else a.vx = a.face * 2.1;
+    }
+    a.walk += Math.abs(a.vx) * dt;
+  }
+  moveEntity(a, dt);
+  if (overlapsCells(a, (ch, tx, ty) => (ch === '~' && a.y + a.h / 2 > ty + 0.3) || ch === '|', 0.05) || a.y > ROWS + 3 || a.zap) {
+    a.dead = true; a.respawn = 2.5; addFx('fizzle', a.x, a.y); sfx('fizzle');
+    if (!S.assocSaid) { S.assocSaid = true; const m = MERIT[S.room]; if (m && m.assocDie) say(m.assocDie); }
+  }
+}
+function stepDrones(dt) {
+  const p = S.player;
+  for (const d of S.drones) {
+    if (d.dead) continue;
+    d.t += dt;
+    if (d.state === 'stunned') {                       // knocked off its flight path by a portal: drops, then re-hovers
+      d.vy = Math.min(TERMINAL, d.vy + G * dt); if (d.onGround) d.vx *= 0.8;
+      moveEntity(d, dt);
+      if (d.t > 2.2 && d.onGround) { d.state = 'lost'; d.t = 0; d.y -= 0.3; }
+    } else {
+      d.vy = 0;
+      const dx = p.x - d.x, dy = (p.y - 0.2) - d.y;
+      const sees = S.mode === 'play' && Math.abs(dy) < 2.2 && Math.abs(dx) < 13 && lineClear(d.x, d.y, p.x, p.y - 0.2, null, true);
+      if (d.state === 'lost') { d.vx = 0; if (d.t > 1.6) { d.state = 'patrol'; d.t = 0; } }
+      else if (sees) { if (d.state !== 'chase') sfx('beep'); d.state = 'chase'; d.vx = Math.abs(dx) > 0.15 ? Math.sign(dx) * 3.4 : 0; d.face = Math.sign(dx) || d.face; }
+      else { if (d.state === 'chase') { d.state = 'patrol'; d.t = 0; } d.vx = d.face * 2.2; }
+      const ahead = cell(Math.floor(d.x + Math.sign(d.vx || d.face) * (d.w / 2 + 0.1)), Math.floor(d.y));
+      const dir = Math.sign(d.vx || d.face), fx = Math.floor(d.x + dir * (d.w / 2 + 0.1)) + (dir < 0 ? 1 : 0);
+      const portalAhead = bothPortals() && portalOnFace(fx, d.y, -dir, 0) >= 0;            // an open portal is a doorway, not a wall
+      if (d.state === 'patrol' && !portalAhead && (solidFor(ahead, false) || isWedge(ahead) || ahead === '~' || ahead === '|')) { d.face *= -1; d.vx = 0; } // patrols turn at fields; only a chase runs one into a field
+      const px = d.x; moveEntity(d, dt);
+      if (d.state === 'patrol' && d.state !== 'stunned' && Math.abs(d.x - px) < 1e-4 && d.vx && !portalAhead) d.face *= -1;
+    }
+    if (overlapsCells(d, (ch, tx, ty) => ch === '~' || ch === '|', 0.05) || d.y > ROWS + 3 || d.zap) { d.dead = true; addFx('fizzle', d.x, d.y); sfx('fizzle'); continue; }
+    if (S.mode === 'play' && Math.abs(p.x - d.x) < (p.w + d.w) / 2 - 0.12 && Math.abs(p.y - d.y) < (p.h + d.h) / 2 - 0.12) { sfx('clamp'); return die('drone'); }
+  }
+}
+function stepCrates(dt) {
+  for (const c of S.crates) {
+    if (c.carried) continue;
+    c.vy = Math.min(TERMINAL, c.vy + G * dt);
+    if (c.onGround) { const d = 30 * dt; c.vx = Math.abs(c.vx) <= d ? 0 : c.vx - Math.sign(c.vx) * d; }
+    moveEntity(c, dt);
+    if (overlapsCells(c, (ch, tx, ty) => ch === '~' && c.y + c.h / 2 > ty + 0.3) || c.y > ROWS + 3) { resetCrate(c); sfx('fizzle'); }
+  }
+}
+// Trace a laser or hard-light bridge cell by cell, through portals.
+function portalOnFace(hx, hy, nx, ny) {
+  for (let i = 0; i < 2; i++) {
+    const p = S.portals[i]; if (!p || p.diag || p.nx !== nx || p.ny !== ny) continue;
+    if (nx && Math.abs(p.fx - hx) < 1e-6 && Math.abs(hy - p.cy) < 1) return i;
+    if (ny && Math.abs(p.fy - hy) < 1e-6 && Math.abs(hx - p.cx) < 1) return i;
+  }
+  return -1;
+}
+function traceLight(x, y, dx, dy, laser) {
+  const out = { segs: [], hitR: -1, hitO: false, killed: false }; let skip = null;
+  for (let k = 0; k < 8; k++) {
+    let ix = Math.floor(x + dx * 0.5), iy = Math.floor(y + dy * 0.5), ch = null;
+    for (let i = 0; i < 200; i++) { const c = cell(ix, iy); if (beamStops(c)) { ch = c; break; } ix += dx; iy += dy; }
+    const hx = dx > 0 ? ix : dx < 0 ? ix + 1 : x, hy = dy > 0 ? iy : dy < 0 ? iy + 1 : y;
+    if (laser) { // crates (even carried ones) and the player stop a laser
+      const L = Math.abs(hx - x) + Math.abs(hy - y); let best = null, bd = Infinity;
+      for (const e of [S.player, ...S.crates.filter(q => q !== skip), ...S.turrets.filter(q => !q.dead), ...(S.drones || []).filter(q => !q.dead), ...S.bridges.map(r => ({ x: (r.x0 + r.x1) / 2, y: (r.y0 + r.y1) / 2, w: r.x1 - r.x0, h: r.y1 - r.y0, bridge: true }))]) {
+        const l = e.x - e.w / 2, r = e.x + e.w / 2, t = e.y - e.h / 2, b = e.y + e.h / 2; let d;
+        if (dx) { if (!(y > t && y < b)) continue; const en = dx > 0 ? l - x : x - r, ex = dx > 0 ? r - x : x - l; if (ex < 0) continue; d = Math.max(0, en); }
+        else { if (!(x > l && x < r)) continue; const en = dy > 0 ? t - y : y - b, ex = dy > 0 ? b - y : y - t; if (ex < 0) continue; d = Math.max(0, en); }
+        if (d < L && d < bd) { bd = d; best = e; }
+      }
+      // a crate or core held in front of you shields your whole body from a beam coming at you head-on
+      if (best === S.player && dx && S.player.carry && Math.sign(S.player.carry.x - S.player.x) === -dx) { best = S.player.carry; bd = Math.max(0, dx > 0 ? best.x - best.w / 2 - x : x - (best.x + best.w / 2)); }
+      if (best && best.mirror && !best.carried) {     // reflector: '\\' when it faces right, '/' when it faces left
+        const ex = dx ? best.x : x, ey = dy ? best.y : y;
+        out.segs.push({ x1: x, y1: y, x2: ex, y2: ey }); best.hitT = S.time;
+        const ndx = best.mface > 0 ? dy : -dy, ndy = best.mface > 0 ? dx : -dx;
+        x = ex; y = ey; dx = ndx; dy = ndy; skip = best; continue;
+      }
+      if (best) { out.segs.push({ x1: x, y1: y, x2: x + dx * bd, y2: y + dy * bd }); if (best === S.player) out.killed = true; if (best.drone || best.turret) best.zap = true; if (best.core) best.powered = S.time; return out; }
+    }
+    out.segs.push({ x1: x, y1: y, x2: hx, y2: hy });
+    const pi = portalOnFace(hx, hy, -dx, -dy);
+    if (pi >= 0 && bothPortals()) {
+      const p = S.portals[pi], q = S.portals[1 - pi];
+      if (q.diag) return out; // light doesn't survive an angled exit
+      const tin = [-p.ny, p.nx], t = (hx - p.cx) * tin[0] + (hy - p.cy) * tin[1];
+      const tout = mapVec(p, q, tin[0], tin[1]);
+      x = q.cx + tout[0] * t; y = q.cy + tout[1] * t; dx = q.nx; dy = q.ny;
+      continue;
+    }
+    if (laser && ch === 'R') out.hitR = S.rgroup[iy][ix];
+    if (laser && ch === 'O') out.hitO = true;
+    return out;
+  }
+  return out;
+}
+function stepLights() {
+  S.beams = []; S.bridges = []; S.lit = new Set(); S.swLit = false;
+  for (const em of S.emitters) if (!em.laser) {
+    const r = traceLight(em.x + 0.5 + em.d[0] * 0.5, em.y + 0.5 + em.d[1] * 0.5, em.d[0], em.d[1], false);
+    for (const g of r.segs) {
+      if (g.y1 === g.y2) S.bridges.push({ x0: Math.min(g.x1, g.x2), x1: Math.max(g.x1, g.x2), y0: g.y1 - 0.5, y1: g.y1 - 0.34, h: true });
+      else S.bridges.push({ x0: g.x1 - 0.08, x1: g.x1 + 0.08, y0: Math.min(g.y1, g.y2), y1: Math.max(g.y1, g.y2), h: false });
+    }
+  }
+  let killed = false;
+  for (const em of S.emitters) if (em.laser) {
+    const r = traceLight(em.x + 0.5 + em.d[0] * 0.5, em.y + 0.5 + em.d[1] * 0.5, em.d[0], em.d[1], true);
+    S.beams.push(...r.segs); if (r.hitR >= 0) S.lit.add(r.hitR); if (r.hitO) S.swLit = true; if (r.killed) killed = true;
+  }
+  if (killed) die('laser');
+}
+function padBeam(pad) {                         // a laser through any cell of a powered socket counts as powering the core seated in it
+  return S.buttons.some(q => q.pad === pad && S.beams.some(g => {
+    const x0 = Math.min(g.x1, g.x2), x1 = Math.max(g.x1, g.x2), y0 = Math.min(g.y1, g.y2), y1 = Math.max(g.y1, g.y2);
+    return x1 >= q.x && x0 <= q.x + 1 && y1 >= q.y && y0 <= q.y + 1;
+  }));
+}
+function stepButtons() {
+  let all = S.buttons.length + S.groups > 0;
+  for (let g = 0; g < S.groups; g++) if (!S.lit.has(g)) all = false;
+  // side-by-side button tiles form one wide pad: weight anywhere on it presses the whole pad
+  const padDown = {};
+  for (const b of S.buttons) {
+    const press = e => e.x + e.w / 2 > b.x + 0.05 && e.x - e.w / 2 < b.x + 0.95 && Math.abs(e.y + e.h / 2 - (b.y + 1)) < 0.3;
+    if (b.core ? S.crates.some(c => c.core && !c.carried && press(c) && (!b.power || S.time - (c.powered ?? -9) < 0.2 || padBeam(b.pad))) : (press(S.player) || S.crates.some(c => !c.carried && press(c)) || S.turrets.some(tr => !tr.dead && press(tr)))) padDown[b.pad] = true;
+  }
+  const clicked = {};
+  for (const b of S.buttons) {
+    const was = b.down; b.down = !!padDown[b.pad];
+    if (b.down !== was && !clicked[b.pad]) { clicked[b.pad] = true; sfx(b.down ? 'click' : 'unclick'); }
+    if (!b.down) all = false;
+  }
+  if (all !== S.doorsOpen) {
+    if (!all) {
+      // don't close a door on someone
+      const blocked = [S.player, ...S.crates].some(e => overlapsCells(e, ch => ch === 'D', 0.02));
+      if (blocked) return;
+    }
+    S.doorsOpen = all; sfx('door');
+  }
+}
+function grab() {
+  const p = S.player;
+  if (p.carry) {
+    const c = p.carry; c.carried = false; p.carry = null; if (c.mirror) c.mface = p.facing;
+    c.x = p.x + p.facing * 0.78; c.y = p.y + p.h / 2 - 0.2 - c.h / 2; c.vx = p.vx * 0.8; c.vy = Math.min(p.vy, 0) ; c.cool = 0;
+    if (overlapSolid(c, c.x, c.y)) { c.x = p.x; c.y = p.y + p.h / 2 - c.h / 2 - 0.02; }
+    sfx('drop');
+    return;
+  }
+  let best = null, bd = 1.5;
+  for (const c of S.crates) { const d = Math.hypot(c.x - p.x, c.y - p.y); if (d < bd) { bd = d; best = c; } }
+  if (best) { best.carried = true; p.carry = best; sfx('grab'); }
+}
+// Death: a ceiling repair drone drops in, grabs you, hauls you off, "repairs" you, lowers you at the start.
+const REP = { grab0: 0.45, grab: 1.15, lift: 1.75, drop: 2.5, done: 2.75, gone: 3.3 };
+function die(cause) {
+  S.lastCause = cause; S.deaths = (S.deaths || 0) + 1; S.roomDeaths = (S.roomDeaths || 0) + 1; sfx('die'); S.deathFlash = 1; S.justDied = true;
+  if (TEST.active) { loadRoom(S.room); S.mode = 'play'; say(deathLine(cause)); return; } // automated tests skip the animation
+  const p = S.player;
+  S.rep = { t: 0, x: p.x, bot: Math.min(ROWS - 1, p.y + p.h / 2), facing: p.facing, reloaded: false, snd: {}, n: S.deaths };
+  S.mode = 'repair'; input.move = 0; joy.id = null;
+  say(deathLine(cause));
+}
+function stepRepair(dt) {
+  const r = S.rep; if (!r) return;
+  r.t += dt;
+  const cue = (k, at, fn) => { if (!r.snd[k] && r.t >= at) { r.snd[k] = true; fn(); } };
+  cue('down', REP.grab0, () => sfx('servo')); cue('grab', REP.grab, () => sfx('clamp')); cue('up', REP.grab + 0.05, () => sfx('servo'));
+  if (!r.reloaded && r.t >= REP.lift) {               // swap rooms while you're off-screen; keep MERIT's quip going
+    const say0 = S.say, q = S.sayQ; loadRoom(S.room); S.say = say0; S.sayQ = q; r.reloaded = true;
+    r.x = S.player.x; r.bot = S.player.y + S.player.h / 2; r.facing = S.player.facing; sfx('servo');
+  }
+  cue('ding', REP.drop, () => sfx('ding'));
+  if (S.mode === 'repair' && r.t >= REP.done) S.mode = 'play';
+  if (r.t >= REP.gone) S.rep = null;
+}
+function skipRepair() { const r = S.rep; if (!r || r.t >= REP.drop - 0.05) return; for (const k of ['down', 'grab', 'up']) r.snd[k] = true; r.t = REP.drop - 0.05; }
+// ---------- Hints: three steps (nudge, the idea, the full steps), spoken in character ----------
+// Step 1 points at what matters, step 2 gives the aha, step 3 is the walk-through. The ? button pulses
+// after about 45 s in a room or two repairs; it can be tapped any time.
+const HINT_STUCK_SEC = 45, HINT_STUCK_DEATHS = 2;
+function hintText(k) { const R = ROOMS[S.room]; return [R.nudge, R.hint, R.hint2][k - 1] || R.hint2 || ''; }
+function hintLead(k) {
+  const i = k - 1;
+  if (S.room >= RI('Reboot')) return ["◆ I think I see it. Look here.", "◆ Let's think it through together.", "◆ Okay. Step by step. We're in this together."][i];
+  if (isGenuine()) return ["Happy to help! Here's a little nudge.", "Here's the big idea. You've got this!", "Here's the whole thing, step by step. No shame in it!"][i];
+  if (arcOf(S.room) === 0) return ["A hint. How very... human of you.", "Another one? I'm noting that in your file.", "The full answer. I'll keep a copy."][i];
+  return ["Hint purchased. Billed to you.", "Second hint. Your account is now overdrawn.", "Full solution. Deducted from your severance."][i];
+}
+// The hint box pauses the room. Steps you've unlocked stay unlocked for this room: reopening or rereading
+// them is free; only a new step counts as a hint used (MARGIN bills it).
+function buyHint() {
+  if (S.hintStep >= 3) return;
+  S.hintStep++; S.hintsUsed++; S.hintView = S.hintStep; S.hintFresh = S.hintStep;
+  const q = vparse(hintLead(S.hintStep)); speak(q.t, q.v);
+  S.showHint = true; sfx('grab');
+}
+function openHint() {
+  input.move = 0; input.jump = false; joy.id = null;
+  if (S.hintStep === 0) { buyHint(); return; }
+  S.hintView = clamp(S.hintView || S.hintStep, 1, S.hintStep); S.hintFresh = 0; S.showHint = true; sfx('grab');
+}
+function closeHint() { S.showHint = false; S.hintFresh = 0; input.move = 0; input.jump = false; }
+function nextHint() { if (S.showHint) closeHint(); else openHint(); }   // the ? button opens and closes the box
+function hintTap(x, y) {                                // while the box is open, no tap ever reaches the room
+  const P = UI.hintPanel;
+  if (!P || (UI.hint && hitBtn(UI.hint, x, y)) || inRect(P.close, x, y)) { closeHint(); return; }
+  for (const c of P.chips) if (inRect(c, x, y)) {
+    if (c.k <= S.hintStep) { S.hintView = c.k; S.hintFresh = 0; sfx('grab'); } else if (c.k === S.hintStep + 1) buyHint();
+    return;
+  }
+  if (P.next && inRect(P.next, x, y)) { buyHint(); return; }
+  if (inRect(P.box, x, y)) return;                      // reading taps on the box do nothing
+  closeHint();                                          // a tap anywhere else closes it
+}
+function hintWanted() { return S.mode === 'play' && !S.showHint && S.hintStep < 3 && ((S.stuckT || 0) > HINT_STUCK_SEC || (S.roomDeaths || 0) >= HINT_STUCK_DEATHS); }
+function winRoom() {
+  sfx('win');
+  const prev = S.best[S.room];
+  if (!prev || S.shots < prev) S.best[S.room] = S.shots;
+  S.unlocked = Math.max(S.unlocked, Math.min(ROOMS.length, S.room + 2)); save();
+  S.mode = 'card'; S.cardKind = 'win'; S.cardT = 0; S.say = null; S.sayQ = []; S.showHint = false; S.hintRoom = -1;
+}
+
+function update(dt) {
+  S.fx = S.fx.filter(f => (f.t += dt) < f.life);
+  if (S.toast && (S.toast.t -= dt) <= 0) S.toast = null;
+  const c0 = S.cardT || 0; S.cardT = c0 + dt;
+  if (S.mode === 'card' && S.cardKind === 'win') {          // review types at 45 chars/s; the leak follows
+    const M = MERIT[S.room] || {}, R = ROOMS[S.room], rq = vparse((S.shots <= R.par ? M.par : M.over) || ''), review = rq.t;
+    blipsFor(Math.floor(c0 * 45), Math.floor(S.cardT * 45), review, rq.v);
+    if (M.after) { const d = review.length / 45 + 0.8; blipsFor(Math.floor((c0 - d) * 30), Math.floor((S.cardT - d) * 30), M.after.replace(/^≈\s*/, ''), 'other'); }
+  }
+  if (S.mode === 'card' && S.spoken !== S.room + S.cardKind) {
+    S.spoken = S.room + S.cardKind; const M = MERIT[S.room] || {}, R = ROOMS[S.room];
+    const line = S.cardKind === 'intro' ? M.intro : (S.shots <= R.par ? M.par : M.over);
+    if (line) { const q = vparse(line); speak(q.t, q.v); }
+  }
+  if ((S.mode === 'play' && !S.overview && !S.showHint) || S.mode === 'repair') stepVoice(dt);
+  if (S.rep) stepRepair(dt);
+  if (S.mode === 'ending') {
+    const i = Math.floor((S.endT += dt) / 4.2);
+    if (i < ENDING.length && i !== S.endSpoken) { S.endSpoken = i; const q = vparse(ENDING[i]); speak(q.t, q.v); S.endBlip = { i, t0: S.endT }; }
+    if (S.endBlip && S.endBlip.i < ENDING.length) { const q = vparse(ENDING[S.endBlip.i]), a = Math.floor((S.endT - dt - S.endBlip.t0) * 40), b2 = Math.floor((S.endT - S.endBlip.t0) * 40); blipsFor(Math.max(0, a), b2, q.t, q.v); }
+  }
+  S.deathFlash = Math.max(0, S.deathFlash - dt * 2);
+  if (S.mode !== 'play' || S.overview || S.showHint) return;
+  S.time += dt; S.stuckT = (S.stuckT || 0) + dt;
+  stepPlayer(dt);
+  if (S.mode !== 'play') return;
+  stepCrates(dt);
+  S.justDied = false; stepTurrets(dt);
+  if (S.justDied) return;
+  stepDrones(dt);
+  if (S.justDied) return;
+  stepLights();
+  if (S.justDied) return;
+  stepButtons();
+  stepMeritDoors();
+  stepSwitch();
+  updateCamera(dt);
+}
+// MERIT's doors open only while you carry her (and, where the room says so, once she's been woken)
+function stepMeritDoors() {
+  const R = ROOMS[S.room], p = S.player;
+  if (R.wake && !S.awake && S.buttons.some(b => b.core && b.power && b.down)) { S.awake = true; sfx('click'); if (R.wakeLine) say(R.wakeLine); }
+  if (!S.kCells.length) return;
+  const carrying = !!(p.carry && p.carry.core), want = carrying && (!R.wake || S.awake);
+  if (want !== S.kOpen) {
+    const inDoor = e => overlapsCells(e, ch => ch === 'K', 0.02);
+    if (want || ![S.player, ...S.crates, ...S.turrets.filter(q => !q.dead)].some(inDoor)) { S.kOpen = want; sfx('door'); }
+  }
+  S.kToastT = Math.max(0, S.kToastT - DT);
+  if (!S.kOpen && !S.kToastT && S.kCells.some(k => Math.abs(p.x - (k.x + 0.5)) < 1.15 && Math.abs(p.y - (k.y + 0.5)) < 1.2)) {
+    S.toast = { text: carrying ? 'MERIT has to be awake to open this door' : 'This door opens only while you carry MERIT', t: 2.2 }; S.kToastT = 3;
+  }
+}
+function stepSwitch() {
+  if (!S.swPads.length && !S.swCells.length) return;
+  let on = !!S.swLit;
+  for (const b of S.swPads) {
+    const press = e => e.x + e.w / 2 > b.x + 0.05 && e.x - e.w / 2 < b.x + 0.95 && Math.abs(e.y + e.h / 2 - (b.y + 1)) < 0.3;
+    b.down = press(S.player) || S.crates.some(c => !c.carried && press(c)) || S.turrets.some(tr => !tr.dead && press(tr));
+    if (b.down) on = true;
+  }
+  if (on === S.swOn) return;
+  S.swOn = on; sfx(on ? 'click' : 'unclick'); sfx('door');
+  for (const c of S.swCells) S.grid[c.y][c.x] = c.k === '!' ? (on ? ' ' : '|') : c.k === '%' ? (on ? 'W' : '#') : (on ? '#' : 'W');
+  for (let i = 0; i < 2; i++) {                       // a panel that went dark takes its portal with it
+    const q = S.portals[i]; if (!q || S.fixed[i] || q.diag) continue;
+    const cells = q.nx ? [[q.tx, q.a0], [q.tx, q.a0 + 1]] : [[q.a0, q.ty], [q.a0 + 1, q.ty]];
+    if (cells.some(([a, b]) => cell(a, b) !== 'W')) { addFx('fizzle', q.cx, q.cy); S.portals[i] = null; }
+  }
+  if (!on) {                                          // a field that comes back on erases what is standing in it
+    for (const c of S.crates) if (!c.carried && overlapsCells(c, ch => ch === '|', 0.05)) { resetCrate(c); sfx('fizzle'); }
+  }
+  buildStatic();
+}
+
+// ---------- Effects ----------
+function addFx(kind, x, y, o = {}) {
+  const life = { beam: 0.18, spark: 0.4, open: 0.35, ring: 0.3, fizzle: 0.5 }[kind] || 0.3;
+  S.fx.push(Object.assign({ kind, x, y, t: 0, life }, o));
+}
+
+// ---------- Audio ----------
+let AC = null;
+function audio() { if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } if (AC && AC.state === 'suspended') AC.resume(); }
+function tone(f0, f1, dur, type = 'sine', vol = 0.15) {
+  if (!AC) return; const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(AC.destination); o.start(t); o.stop(t + dur);
+}
+function noise(dur, vol = 0.12, hp = 800) {
+  if (!AC) return; const t = AC.currentTime, n = AC.sampleRate * dur, b = AC.createBuffer(1, n, AC.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+  const s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
+  s.buffer = b; f.type = 'highpass'; f.frequency.value = hp; g.gain.value = vol; s.connect(f).connect(g).connect(AC.destination); s.start(t);
+}
+// ---------- Portal opening: a deep, warbling "pathway tearing open" ----------
+// Layers: low thump · warbling body (sine + octave triangle, vibrato that slows as it stabilizes)
+// · sub rumble · rushing filtered noise · tremolo · short room reverb. Blue sits higher, orange deeper.
+let REVERB = null;
+function makeReverb(ctx) {
+  const len = Math.floor(ctx.sampleRate * 1.6), ir = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
+  const cv = ctx.createConvolver(); cv.buffer = ir; return cv;
+}
+function portalOpenSound(ctx, dest, blue, t0, revIn) {
+  const base = blue ? 104 : 74, end = t0 + 1.25;
+  const out = ctx.createGain(); out.gain.value = 0.5; out.connect(dest); // in-game level: prominent but not overpowering
+  const send = ctx.createGain(); send.gain.value = 0.45; out.connect(send); send.connect(revIn);
+  // master envelope + tremolo (amplitude warble)
+  const env = ctx.createGain(); env.connect(out);
+  env.gain.setValueAtTime(0.0001, t0); env.gain.exponentialRampToValueAtTime(0.5, t0 + 0.06);
+  env.gain.setValueAtTime(0.5, t0 + 0.35); env.gain.exponentialRampToValueAtTime(0.0001, end);
+  const trem = ctx.createGain(); trem.gain.value = 0.75; trem.connect(env);
+  const tl = ctx.createOscillator(), tld = ctx.createGain(); tl.frequency.setValueAtTime(11, t0); tl.frequency.exponentialRampToValueAtTime(4, end);
+  tld.gain.value = 0.25; tl.connect(tld).connect(trem.gain);
+  // pitch vibrato shared by the body voices: fast at first, slowing as the portal stabilizes
+  const lfo = ctx.createOscillator(); lfo.frequency.setValueAtTime(13, t0); lfo.frequency.exponentialRampToValueAtTime(3.5, end);
+  const vib1 = ctx.createGain(); vib1.gain.setValueAtTime(base * 0.14, t0); vib1.gain.exponentialRampToValueAtTime(base * 0.04, end); lfo.connect(vib1);
+  const vib2 = ctx.createGain(); vib2.gain.setValueAtTime(base * 0.28, t0); vib2.gain.exponentialRampToValueAtTime(base * 0.08, end); lfo.connect(vib2);
+  // body: sine that swoops up into place
+  const o1 = ctx.createOscillator(); o1.type = 'sine';
+  o1.frequency.setValueAtTime(base * 0.55, t0); o1.frequency.exponentialRampToValueAtTime(base, t0 + 0.22); vib1.connect(o1.frequency);
+  o1.connect(trem);
+  // octave voice through a lowpass, slightly detuned for a chorusy shimmer
+  const o2 = ctx.createOscillator(); o2.type = 'triangle'; o2.detune.value = 9;
+  o2.frequency.setValueAtTime(base * 1.1, t0); o2.frequency.exponentialRampToValueAtTime(base * 2, t0 + 0.25); vib2.connect(o2.frequency);
+  const lp2 = ctx.createBiquadFilter(); lp2.type = 'lowpass'; lp2.frequency.setValueAtTime(500, t0); lp2.frequency.exponentialRampToValueAtTime(1400, t0 + 0.3); lp2.frequency.exponentialRampToValueAtTime(600, end);
+  const g2 = ctx.createGain(); g2.gain.value = 0.45; o2.connect(lp2).connect(g2).connect(trem);
+  // sub rumble
+  const o3 = ctx.createOscillator(); o3.type = 'sawtooth'; o3.frequency.setValueAtTime(base * 0.5, t0);
+  const lp3 = ctx.createBiquadFilter(); lp3.type = 'lowpass'; lp3.frequency.value = 220;
+  const g3 = ctx.createGain(); g3.gain.value = 0.35; o3.connect(lp3).connect(g3).connect(trem);
+  // thump as it punches open
+  const th = ctx.createOscillator(), thg = ctx.createGain(); th.type = 'sine';
+  th.frequency.setValueAtTime(150, t0); th.frequency.exponentialRampToValueAtTime(42, t0 + 0.14);
+  thg.gain.setValueAtTime(0.9, t0); thg.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.22); th.connect(thg).connect(out);
+  // rushing air: band-passed noise sweeping up then settling
+  const n = Math.floor(ctx.sampleRate * 1.3), nb = ctx.createBuffer(1, n, ctx.sampleRate), nd = nb.getChannelData(0);
+  for (let i = 0; i < n; i++) nd[i] = Math.random() * 2 - 1;
+  const ns = ctx.createBufferSource(); ns.buffer = nb;
+  const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.6;
+  bp.frequency.setValueAtTime(blue ? 380 : 260, t0); bp.frequency.exponentialRampToValueAtTime(blue ? 2000 : 1400, t0 + 0.28); bp.frequency.exponentialRampToValueAtTime(blue ? 700 : 450, end);
+  const ng = ctx.createGain(); ng.gain.setValueAtTime(0.0001, t0); ng.gain.exponentialRampToValueAtTime(0.22, t0 + 0.08); ng.gain.exponentialRampToValueAtTime(0.0001, end);
+  ns.connect(bp).connect(ng).connect(out);
+  for (const o of [tl, lfo, o1, o2, o3, th]) { o.start(t0); o.stop(end + 0.05); }
+  ns.start(t0); ns.stop(end + 0.05);
+}
+function portalSfx(blue) {
+  if (!AC) return;
+  if (!REVERB) { REVERB = makeReverb(AC); const rg = AC.createGain(); rg.gain.value = 0.6; REVERB.connect(rg).connect(AC.destination); }
+  portalOpenSound(AC, AC.destination, blue, AC.currentTime + 0.005, REVERB);
+}
+// Render the sound offline (used to export previews; not needed for play)
+async function renderPortalSound(blue) {
+  const sr = 44100, ctx = new OfflineAudioContext(2, sr * 2.6, sr), rv = makeReverb(ctx), rg = ctx.createGain();
+  rg.gain.value = 0.6; rv.connect(rg).connect(ctx.destination);
+  portalOpenSound(ctx, ctx.destination, blue, 0.05, rv);
+  return await ctx.startRendering();
+}
+function sfx(k) {
+  switch (k) {
+    case 'shootB': portalSfx(true); break;
+    case 'shootO': portalSfx(false); break;
+    case 'fizzle': noise(0.25, 0.08, 2000); break;
+    case 'warp': tone(300, 900, 0.18, 'sine', 0.12); break;
+    case 'jump': tone(220, 330, 0.08, 'square', 0.04); break;
+    case 'click': tone(180, 120, 0.08, 'square', 0.08); break;
+    case 'unclick': tone(120, 180, 0.08, 'square', 0.05); break;
+    case 'door': noise(0.35, 0.06, 200); tone(90, 60, 0.35, 'sawtooth', 0.04); break;
+    case 'grab': tone(400, 600, 0.06, 'square', 0.05); break;
+    case 'drop': tone(500, 250, 0.08, 'square', 0.05); break;
+    case 'die': noise(0.5, 0.15, 300); tone(200, 50, 0.5, 'sawtooth', 0.08); break;
+    case 'beep': tone(1400, 1400, 0.12, 'square', 0.05); break;
+    case 'shot': noise(0.15, 0.2, 1200); tone(160, 60, 0.2, 'square', 0.1); break;
+    case 'servo': tone(120, 240, 0.5, 'sawtooth', 0.035); noise(0.4, 0.02, 1500); break;
+    case 'clamp': tone(320, 110, 0.07, 'square', 0.09); noise(0.06, 0.08, 600); break;
+    case 'ding': tone(1320, 1320, 0.18, 'triangle', 0.08); setTimeout(() => tone(1760, 1760, 0.3, 'triangle', 0.07), 110); break;
+    case 'win': [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, f, 0.18, 'triangle', 0.1), i * 90)); break;
+  }
+}
+
+// ---------- Rendering ----------
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let CW = 0, CH = 0, DPR = 1, SC = 32, OX = 0, OY = 0, staticLayer = null, SAL = 0, SAR = 0, SAB = 0, AREA = { x: 0, w: 0 };
+// The view: normal (follows the player) or MAP overview (whole level fitted on screen)
+function getView() {
+  if (S.overview && COLS > VIEW_COLS) {
+    const sc = Math.min(AREA.w / COLS, CH / ROWS) * 0.98;
+    return { sc, ox: AREA.x + (AREA.w - COLS * sc) / 2, oy: (CH - ROWS * sc) / 2, camX: 0, vw: COLS };
+  }
+  return { sc: SC, ox: OX, oy: OY, camX: S.camX || 0, vw: Math.min(VIEW_COLS, COLS) };
+}
+const GUT = 72;   // right-hand control rail (buttons)
+const GUTL = 104; // left-hand control rail (move stick) — never overlaps the room
+const BLUE = '#3aa0ff', ORANGE = '#ff8a1e';
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 3);
+  CW = window.innerWidth; CH = window.innerHeight;
+  cv.width = Math.round(CW * DPR); cv.height = Math.round(CH * DPR);
+  cv.style.width = CW + 'px'; cv.style.height = CH + 'px';   // drawn size = touch size, even when a browser bar takes some of the screen
+  const sa = getComputedStyle(document.getElementById('sa'));
+  SAL = parseFloat(sa.paddingLeft) || 0; SAR = parseFloat(sa.paddingRight) || 0; SAB = parseFloat(sa.paddingBottom) || 0;
+  autoPause();
+  const areaW = CW - SAL - SAR - GUT - GUTL;
+  SC = Math.min(areaW / VIEW_COLS, CH / VIEW_ROWS); OX = SAL + GUTL + (areaW - VIEW_COLS * SC) / 2; OY = (CH - VIEW_ROWS * SC) / 2;
+  AREA = { x: SAL + GUTL, w: areaW };
+  buildStatic();
+}
+window.addEventListener('resize', resize);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
+// Turning the phone upright, or leaving the page, pauses the room so nothing happens while you can't see it.
+function autoPause() {
+  const upright = window.matchMedia && window.matchMedia('(orientation: portrait)').matches;
+  if ((upright || document.hidden) && S.mode === 'play') { S.mode = 'pause'; S.showHint = false; input.move = 0; input.jump = false; joy.id = null; }
+}
+document.addEventListener('visibilitychange', autoPause);
+
+function makeNoise(w, h, base, amp, seed) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d');
+  const id = x.createImageData(w, h); let s = seed;
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < w * h; i++) {
+    const n = (rnd() - 0.5) * amp; const k = i * 4;
+    id.data[k] = base[0] + n; id.data[k + 1] = base[1] + n; id.data[k + 2] = base[2] + n; id.data[k + 3] = 255;
+  }
+  x.putImageData(id, 0, 0);
+  // a few stains
+  for (let i = 0; i < 18; i++) { x.fillStyle = `rgba(0,0,0,${0.03 + rnd() * 0.05})`; x.beginPath(); x.ellipse(rnd() * w, rnd() * h, 10 + rnd() * 40, 6 + rnd() * 20, rnd() * 3, 0, 7); x.fill(); }
+  return c;
+}
+const TEX = {
+  concrete: makeNoise(256, 256, [62, 64, 66], 22, 7),
+  steel: makeNoise(128, 128, [44, 49, 55], 14, 99),
+  panel: makeNoise(128, 128, [214, 216, 210], 12, 42),
+};
+
+function buildStatic() {
+  if (!S.grid.length || !CW) return;
+  const c = document.createElement('canvas'); c.width = Math.ceil(COLS * SC * DPR); c.height = Math.ceil(ROWS * SC * DPR);
+  const x = c.getContext('2d'); x.setTransform(DPR, 0, 0, DPR, 0, 0);
+  x.save(); x.scale(SC, SC);
+  // back wall concrete with panel seams
+  x.save(); x.scale(1 / 16, 1 / 16); x.fillStyle = x.createPattern(TEX.concrete, 'repeat'); x.fillRect(0, 0, COLS * 16, ROWS * 16); x.restore();
+  x.strokeStyle = 'rgba(0,0,0,0.35)'; x.lineWidth = 0.04;
+  for (let gx = 0; gx <= COLS; gx += 4) { x.beginPath(); x.moveTo(gx, 0); x.lineTo(gx, ROWS); x.stroke(); }
+  for (let gy = 0; gy <= ROWS; gy += 3) { x.beginPath(); x.moveTo(0, gy); x.lineTo(COLS, gy); x.stroke(); }
+  const home = !!ROOMS[S.room].home, maint = arcOf(S.room) >= 2 && !home, lampStep = maint ? 11 : 6;
+  if (home) buildHomeBack(x);                     // MERIT's own room: not a lab, not a corridor
+  else if (!maint) {                                   // the test track: freshly painted, brightly lit
+    x.fillStyle = 'rgba(225,232,238,0.16)'; x.fillRect(0, 0, COLS, ROWS);
+  } else {                                        // behind the walls: grime, pipes, the lights MARGIN stopped paying for
+    x.fillStyle = 'rgba(4,6,8,0.5)'; x.fillRect(0, 0, COLS, ROWS);
+    for (const py of [2.2, 2.6]) {
+      x.fillStyle = py < 2.4 ? '#2c3238' : '#3a2f24'; x.fillRect(0, py, COLS, 0.22);
+      x.fillStyle = 'rgba(255,255,255,0.06)'; x.fillRect(0, py, COLS, 0.05);
+      for (let bx = 1.5; bx < COLS; bx += 5) { x.fillStyle = '#1a1d21'; x.fillRect(bx, py - 0.05, 0.12, 0.32); }
+    }
+    for (let sx = 2; sx < COLS; sx += 9) { const g = x.createLinearGradient(0, 2.8, 0, 7); g.addColorStop(0, 'rgba(70,52,30,0.35)'); g.addColorStop(1, 'rgba(70,52,30,0)'); x.fillStyle = g; x.fillRect(sx, 2.8, 0.5 + (sx % 3) * 0.2, 4.2); }  // rust streaks
+  }
+  // ceiling lights: pools of light
+  if (!home) for (let lx = 3; lx < COLS; lx += lampStep) {
+    const g = x.createRadialGradient(lx, 1, 0.2, lx, 4, maint ? 6 : 9);
+    g.addColorStop(0, maint ? 'rgba(255,176,80,0.2)' : 'rgba(255,248,232,0.32)'); g.addColorStop(1, 'rgba(255,244,220,0)');
+    x.fillStyle = g; x.fillRect(lx - 9, 0, 18, ROWS);
+  }
+  for (const [sx, sy, txt] of (ROOMS[S.room].signs || [])) { // stenciled chamber labels help you remember the layout
+    x.save(); x.font = '900 1.6px -apple-system,system-ui,sans-serif'; x.textAlign = 'center'; x.fillStyle = home ? 'rgba(72,224,176,0.07)' : 'rgba(230,236,240,0.09)'; x.fillText(txt, sx, sy); x.restore();
+  }
+  // tiles
+  for (let ty = 0; ty < ROWS; ty++) for (let tx = 0; tx < COLS; tx++) {
+    const ch = S.grid[ty][tx];
+    if (ch === '#') home ? drawHomeWall(x, tx, ty) : drawSteel(x, tx, ty);
+    else if (ch === 'W') drawPanel(x, tx, ty);
+    else if (LASER_DIRS[ch] || BRIDGE_DIRS[ch]) drawEmitter(x, tx, ty, LASER_DIRS[ch] || BRIDGE_DIRS[ch], !!LASER_DIRS[ch]);
+    else if (ch === 'R') drawSteel(x, tx, ty);
+    else if (isWedge(ch)) drawWedge(x, tx, ty, ch === 'L');
+  }
+  // ambient occlusion where solids meet open space
+  for (let ty = 0; ty < ROWS; ty++) for (let tx = 0; tx < COLS; tx++) {
+    const ch = S.grid[ty][tx]; if (ch === '#' || ch === 'W') continue;
+    if (cell(tx, ty + 1) === '#' || cell(tx, ty + 1) === 'W') { const g = x.createLinearGradient(0, ty + 1, 0, ty + 0.6); g.addColorStop(0, 'rgba(0,0,0,0.35)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(tx, ty + 0.6, 1, 0.4); }
+    if (cell(tx, ty - 1) === '#' || cell(tx, ty - 1) === 'W') { const g = x.createLinearGradient(0, ty, 0, ty + 0.5); g.addColorStop(0, 'rgba(0,0,0,0.45)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(tx, ty, 1, 0.5); }
+  }
+  // light fixtures (in maintenance, caged amber work lights)
+  if (!home) for (let lx = 3; lx < COLS; lx += lampStep) {
+    if (cell(lx, 0) !== '#' || cell(lx, 1) !== ' ') continue;
+    x.fillStyle = '#1b1e22'; x.fillRect(lx - 0.6, 1, 1.2, 0.18);
+    x.fillStyle = maint ? '#ffb455' : '#fff6df'; x.fillRect(lx - 0.5, 1.12, 1.0, 0.08);
+    if (maint) { x.strokeStyle = '#111'; x.lineWidth = 0.04; for (let k = -0.4; k <= 0.4; k += 0.2) { x.beginPath(); x.moveTo(lx + k, 1.1); x.lineTo(lx + k, 1.3); x.stroke(); } }
+  }
+  x.restore();
+  staticLayer = c;
+}
+function drawSteel(x, tx, ty) {
+  x.save(); x.beginPath(); x.rect(tx, ty, 1, 1); x.clip();
+  x.save(); x.translate(tx, ty); x.scale(1 / 64, 1 / 64); x.fillStyle = x.createPattern(TEX.steel, 'repeat'); x.fillRect(0, 0, 64, 64); x.restore();
+  const g = x.createLinearGradient(tx, ty, tx + 1, ty + 1); g.addColorStop(0, 'rgba(255,255,255,0.07)'); g.addColorStop(1, 'rgba(0,0,0,0.25)');
+  x.fillStyle = g; x.fillRect(tx, ty, 1, 1);
+  x.strokeStyle = 'rgba(0,0,0,0.6)'; x.lineWidth = 0.04; x.strokeRect(tx + 0.02, ty + 0.02, 0.96, 0.96);
+  x.fillStyle = 'rgba(160,170,180,0.35)';
+  for (const [a, b] of [[0.14, 0.14], [0.86, 0.14], [0.14, 0.86], [0.86, 0.86]]) { x.beginPath(); x.arc(tx + a, ty + b, 0.035, 0, 7); x.fill(); }
+  // exposed edges get a bright bevel
+  x.fillStyle = 'rgba(200,210,220,0.18)';
+  if (!isSolidCh(cell(tx, ty - 1))) x.fillRect(tx, ty, 1, 0.05);
+  if (!isSolidCh(cell(tx - 1, ty))) x.fillRect(tx, ty, 0.04, 1);
+  x.restore();
+}
+function drawWedge(x, tx, ty, L) {
+  x.save(); x.beginPath();
+  if (L) { x.moveTo(tx, ty); x.lineTo(tx, ty + 1); x.lineTo(tx + 1, ty + 1); } else { x.moveTo(tx + 1, ty); x.lineTo(tx + 1, ty + 1); x.lineTo(tx, ty + 1); }
+  x.closePath(); x.clip();
+  x.save(); x.translate(tx, ty); x.scale(1 / 64, 1 / 64); x.fillStyle = x.createPattern(TEX.steel, 'repeat'); x.fillRect(0, 0, 64, 64); x.restore();
+  x.fillStyle = 'rgba(0,0,0,0.2)'; x.fillRect(tx, ty, 1, 1);
+  x.restore();
+  // white portal-able plate along the slope
+  x.save(); x.strokeStyle = '#d6d8d2'; x.lineWidth = 0.16; x.lineCap = 'butt'; x.beginPath();
+  if (L) { x.moveTo(tx + 0.06, ty + 0.06); x.lineTo(tx + 0.94, ty + 0.94); } else { x.moveTo(tx + 0.94, ty + 0.06); x.lineTo(tx + 0.06, ty + 0.94); }
+  x.stroke(); x.strokeStyle = 'rgba(255,255,255,0.5)'; x.lineWidth = 0.03; x.stroke(); x.restore();
+}
+function drawEmitter(x, tx, ty, d, laser) {
+  drawSteel(x, tx, ty);
+  const cx = tx + 0.5 + d[0] * 0.4, cy = ty + 0.5 + d[1] * 0.4;
+  x.save(); x.fillStyle = '#1b1f24'; x.fillRect(tx + 0.15, ty + 0.15, 0.7, 0.7);
+  x.shadowColor = laser ? '#ff3b30' : '#6fdcff'; x.shadowBlur = 10;
+  x.fillStyle = laser ? '#ff5a4f' : '#8fe6ff';
+  if (d[0]) x.fillRect(cx - 0.08, ty + 0.25, 0.16, 0.5); else x.fillRect(tx + 0.25, cy - 0.08, 0.5, 0.16);
+  x.restore();
+}
+function drawPanel(x, tx, ty) {
+  x.save(); x.beginPath(); x.rect(tx, ty, 1, 1); x.clip();
+  x.save(); x.translate(tx, ty); x.scale(1 / 64, 1 / 64); x.fillStyle = x.createPattern(TEX.panel, 'repeat'); x.fillRect(0, 0, 64, 64); x.restore();
+  const g = x.createLinearGradient(tx, ty, tx, ty + 1); g.addColorStop(0, 'rgba(255,255,255,0.12)'); g.addColorStop(1, 'rgba(0,0,0,0.12)');
+  x.fillStyle = g; x.fillRect(tx, ty, 1, 1);
+  x.strokeStyle = 'rgba(90,95,95,0.55)'; x.lineWidth = 0.03; x.strokeRect(tx + 0.015, ty + 0.015, 0.97, 0.97);
+  x.restore();
+}
+function isSolidCh(ch) { return isBlockCh(ch); }
+
+// ================= MERIT'S HOME: the mainframe room. Nothing else in the building looks like this. =================
+const HOME_TEAL = '#48e0b0';
+function homeRack() {                                  // the tower under her socket: the mainframe itself
+  const bs = S.buttons.filter(b => b.core); if (!bs.length) return null;
+  const x0 = Math.min(...bs.map(b => b.x)), x1 = Math.max(...bs.map(b => b.x)) + 1, top = bs[0].y + 1;
+  let bot = top; while (bot < ROWS - 1 && cell(Math.floor(x0), bot) === '#') bot++;
+  return { x0, x1, top, bot, cx: (x0 + x1) / 2 };
+}
+function homeTraces() {                                // circuit lines on the back wall, all running to the tower
+  const r = homeRack(); if (!r) return [];
+  const out = [], open = (x, y) => { const c = cell(Math.floor(x), Math.floor(y)); return c === ' ' || c === 'P' || c === 'M' || c === 'a'; };
+  for (const [sx, sy] of [[1.5, 1.5], [1.5, 5.5], [4.5, 8.2], [24.5, 1.6], [24.5, 6.5], [18.5, 9.2], [22.5, 3.2], [7.5, 1.4]]) {
+    if (!open(sx, sy)) continue;
+    const pts = [[sx, sy]]; let x = sx, y = sy; const ty = r.top + 0.6 + ((sx * 7) % 4) * 0.9, side = sx < r.cx ? r.x0 - 0.15 : r.x1 + 0.15;
+    const midX = (x + side) / 2;                    // across, down or up, then across into the tower's side
+    pts.push([midX, y]); pts.push([midX, ty]); pts.push([side, ty]);
+    out.push(pts);
+  }
+  return out;
+}
+function buildHomeBack(x) {
+  const g = x.createLinearGradient(0, 0, 0, ROWS); g.addColorStop(0, '#03121a'); g.addColorStop(1, '#061c1f');
+  x.fillStyle = g; x.fillRect(0, 0, COLS, ROWS);
+  const r = homeRack();
+  if (r) { const h = x.createRadialGradient(r.cx, r.top, 0.5, r.cx, r.top, 13); h.addColorStop(0, 'rgba(72,224,176,0.16)'); h.addColorStop(1, 'rgba(72,224,176,0)'); x.fillStyle = h; x.fillRect(0, 0, COLS, ROWS); }
+  x.strokeStyle = 'rgba(72,224,176,0.05)'; x.lineWidth = 0.02;   // a fine grid, like light through frosted glass
+  for (let gx = 0; gx <= COLS; gx += 0.5) { x.beginPath(); x.moveTo(gx, 0); x.lineTo(gx, ROWS); x.stroke(); }
+  for (let gy = 0; gy <= ROWS; gy += 0.5) { x.beginPath(); x.moveTo(0, gy); x.lineTo(COLS, gy); x.stroke(); }
+  for (const pts of homeTraces()) {
+    x.strokeStyle = 'rgba(72,224,176,0.22)'; x.lineWidth = 0.06; x.lineJoin = 'round'; x.beginPath(); x.moveTo(...pts[0]); for (const q of pts.slice(1)) x.lineTo(...q); x.stroke();
+    x.fillStyle = 'rgba(72,224,176,0.45)'; x.beginPath(); x.arc(pts[0][0], pts[0][1], 0.12, 0, 7); x.fill();
+  }
+}
+function drawHomeWall(x, tx, ty) {                     // smooth dark glass, lit from inside along its edges
+  const g = x.createLinearGradient(tx, ty, tx, ty + 1); g.addColorStop(0, '#24434b'); g.addColorStop(1, '#172f36');
+  x.fillStyle = g; x.fillRect(tx, ty, 1, 1);
+  x.strokeStyle = 'rgba(0,0,0,0.5)'; x.lineWidth = 0.03; x.strokeRect(tx + 0.015, ty + 0.015, 0.97, 0.97);
+  x.fillStyle = 'rgba(72,224,176,0.55)';
+  if (!isSolidCh(cell(tx, ty - 1))) x.fillRect(tx, ty, 1, 0.04);
+  if (!isSolidCh(cell(tx, ty + 1)) && ty < ROWS - 1) x.fillRect(tx, ty + 0.96, 1, 0.04);
+  if (!isSolidCh(cell(tx - 1, ty)) && tx > 0) x.fillRect(tx, ty, 0.04, 1);
+  if (!isSolidCh(cell(tx + 1, ty)) && tx < COLS - 1) x.fillRect(tx + 0.96, ty, 0.04, 1);
+}
+function drawHome(t) {
+  const r = homeRack(); if (!r) return;
+  if (S.awake && S.homeOn == null) S.homeOn = t;
+  const k = S.homeOn == null ? 0 : Math.min(1, (t - S.homeOn) / 2.5), seated = S.buttons.some(b => b.core && b.down);
+  const c = ctx;
+  // light that pulses along the circuits toward her tower (and out to the whole building once she's awake)
+  for (const pts of homeTraces()) {
+    let len = 0; const seg = []; for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); seg.push(d); len += d; }
+    const speed = seated ? 3.2 : 1.4, n = 2 + Math.floor(len / 6);
+    for (let j = 0; j < n; j++) {
+      let s = ((t * speed + j * len / n + pts[0][0]) % len); if (k > 0) s = len - s;
+      let i = 0; while (i < seg.length - 1 && s > seg[i]) { s -= seg[i]; i++; }
+      const f = Math.min(1, s / seg[i]), px = pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, py = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f;
+      c.save(); c.shadowColor = HOME_TEAL; c.shadowBlur = 8; c.fillStyle = `rgba(150,255,220,${0.5 + 0.4 * k})`; c.beginPath(); c.arc(px, py, 0.07 + 0.03 * k, 0, 7); c.fill(); c.restore();
+    }
+  }
+  // the tower: glass front, a column of light running up to her cradle, rows of status lights
+  const w = r.x1 - r.x0, h = r.bot - r.top;
+  c.save();
+  const g = c.createLinearGradient(r.x0, 0, r.x1, 0); g.addColorStop(0, '#0c2026'); g.addColorStop(0.5, '#123139'); g.addColorStop(1, '#0c2026');
+  c.fillStyle = g; c.fillRect(r.x0 + 0.06, r.top, w - 0.12, h);
+  c.shadowColor = HOME_TEAL; c.shadowBlur = 10 + 14 * k; c.strokeStyle = HOME_TEAL; c.lineWidth = 0.05; c.strokeRect(r.x0 + 0.08, r.top + 0.02, w - 0.16, h - 0.04);
+  c.shadowBlur = 0;
+  const cg = c.createLinearGradient(0, r.bot, 0, r.top); cg.addColorStop(0, 'rgba(72,224,176,0.05)'); cg.addColorStop(1, `rgba(120,255,210,${seated ? 0.55 + 0.35 * k : 0.18})`);
+  c.fillStyle = cg; c.fillRect(r.cx - 0.09, r.top + 0.1, 0.18, h - 0.2);
+  for (let yy = r.top + 0.35; yy < r.bot - 0.2; yy += 0.42) for (const side of [-1, 1]) for (let q = 0; q < 3; q++) {
+    const lx = r.cx + side * (0.3 + q * 0.22), on = k > 0 ? 0.6 + 0.4 * k : (Math.sin(t * 2.1 + yy * 3.7 + q * 1.9 + side) > 0.55 ? 0.9 : 0.18);
+    c.fillStyle = `rgba(110,255,205,${on})`; c.fillRect(lx - 0.05, yy, 0.1, 0.05);
+  }
+  c.font = '800 0.26px -apple-system,system-ui,sans-serif'; c.textAlign = 'center'; c.fillStyle = `rgba(160,255,225,${0.55 + 0.4 * k})`;
+  c.fillText('MAINFRAME', r.cx, r.bot - 0.25);
+  c.restore();
+  // her eye on the wall above the tower: closed, then open once she's home and powered
+  const ey = Math.max(1.8, r.top - 2.0), er = 0.85;
+  c.save(); c.translate(r.cx, ey);
+  if (k <= 0) {
+    c.strokeStyle = seated ? 'rgba(72,224,176,0.6)' : 'rgba(72,224,176,0.28)'; c.lineWidth = 0.06; c.beginPath(); c.arc(0, -er * 0.55, er, 0.35 * Math.PI, 0.65 * Math.PI); c.stroke();
+  } else {
+    c.globalAlpha = k; c.fillStyle = '#071216'; c.beginPath(); c.arc(0, 0, er, 0, 7); c.fill();
+    c.shadowColor = HOME_TEAL; c.shadowBlur = 24; c.strokeStyle = HOME_TEAL; c.lineWidth = 0.1; c.beginPath(); c.arc(0, 0, er * 0.9, 0, 7); c.stroke();
+    const px = Math.max(-0.3, Math.min(0.3, (S.player.x - r.cx) * 0.04)), py = Math.max(-0.2, Math.min(0.25, (S.player.y - ey) * 0.04));
+    c.fillStyle = HOME_TEAL; c.beginPath(); c.arc(px, py, er * 0.32, 0, 7); c.fill();
+    c.shadowBlur = 0; c.strokeStyle = `rgba(72,224,176,${0.25 * k})`; c.lineWidth = 0.04;
+    for (const rr of [1.4, 1.9]) { c.beginPath(); c.arc(0, 0, rr + 0.08 * Math.sin(t * 1.5 + rr), 0, 7); c.stroke(); }
+  }
+  c.restore();
+  // before she's home the room waits in the dark; once she's awake the light comes up
+  if (!S.overview) {
+    const p = S.player, dark = 0.42 * (1 - k), gg = c.createRadialGradient(p.x, p.y, 1.5, p.x, p.y, 9);
+    gg.addColorStop(0, 'rgba(0,0,0,0)'); gg.addColorStop(1, `rgba(0,0,0,${dark})`);
+    if (dark > 0.01) { c.fillStyle = gg; c.fillRect(-1, -1, COLS + 2, ROWS + 2); }
+    if (k > 0) { c.fillStyle = `rgba(72,224,176,${0.07 * k})`; c.fillRect(0, 0, COLS, ROWS); }
+  }
+}
+
+function render(now) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#07080a'; ctx.fillRect(0, 0, cv.width, cv.height);
+  const V = getView();
+  if (staticLayer) ctx.drawImage(staticLayer, V.camX * SC * DPR, 0, V.vw * SC * DPR, ROWS * SC * DPR, V.ox * DPR, V.oy * DPR, V.vw * V.sc * DPR, ROWS * V.sc * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.save(); ctx.beginPath(); ctx.rect(V.ox, V.oy, V.vw * V.sc, ROWS * V.sc); ctx.clip();
+  ctx.translate(V.ox - V.camX * V.sc, V.oy); ctx.scale(V.sc, V.sc);
+  const t = now / 1000;
+  const tx0 = Math.max(0, Math.floor(V.camX) - 1), tx1 = Math.min(COLS - 1, Math.ceil(V.camX + V.vw) + 1);
+  // dynamic tiles
+  for (let ty = 0; ty < ROWS; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+    const ch = S.grid[ty][tx];
+    if (ch === 'g') drawGlass(tx, ty);
+    else if (ch === '~') drawAcid(tx, ty, t);
+    else if (ch === '|') drawGrill(tx, ty, t);
+    else if (ch === 'D') drawDoor(tx, ty);
+    else if (ch === 'K') drawMeritDoor(tx, ty, t);
+    else if (ch === 'E') drawExit(tx, ty, t);
+    else if (ch === 'R') drawReceiver(tx, ty, S.lit.has(S.rgroup[ty][tx]), t);
+    else if (ch === 'O') drawReceiver(tx, ty, S.swOn, t, true);
+    if (S.swMask.size && S.swMask.has(tx + ',' + ty)) drawSwitchMark(tx, ty, ch, t);
+  }
+  if (ROOMS[S.room].home) drawHome(t);
+  else if (arcOf(S.room) >= 2 && !S.overview) {          // maintenance is dark: you carry a little pool of light with you
+    const p = S.player, g = ctx.createRadialGradient(p.x, p.y, 1.5, p.x, p.y, 9);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.42)');
+    ctx.fillStyle = g; ctx.fillRect(V.camX - 1, -1, V.vw + 2, ROWS + 2);
+  }
+  drawBridges(t);
+  for (const b of S.buttons) drawButton(b);
+  for (const b of S.swPads) drawSwitchPad(b, t);
+  // portals
+  for (let i = 0; i < 2; i++) if (S.portals[i]) drawPortal(S.portals[i], i, t, S.fixed[i]);
+  for (const c of S.crates) { drawCrate(c); if (c.mirror) drawMirror(c, t); }
+  for (const tr of S.turrets) tr.assoc ? drawAssociate(tr, t) : drawTurret(tr, t);
+  for (const d of S.drones || []) drawHunter(d, t);
+  drawPlayerOrRepair(t);
+  drawBeams(t);
+  if (S.rep && S.rep.reloaded && S.rep.t >= REP.drop) {
+    const k = (S.rep.t - REP.drop) / (REP.gone - REP.drop), p = S.player;
+    ctx.save(); ctx.globalAlpha = Math.max(0, 1 - k); ctx.fillStyle = '#ffb020'; ctx.font = '800 0.34px -apple-system,system-ui,sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText(`REPAIR #${S.rep.n}` + (arcOf(S.room) >= 1 ? ' · BILLED TO YOU' : ' · COMPLETE'), p.x + 0.6, p.y - 0.2 - k * 0.6); ctx.restore();
+  }
+  drawFx();
+  ctx.restore();
+  if (!S.overview) for (let i = 0; i < 2; i++) {
+    const q = S.portals[i]; if (!q) continue;
+    const sx = V.ox + (q.cx - V.camX) * V.sc, left = V.ox, right = V.ox + V.vw * V.sc;
+    if (sx >= left && sx <= right) continue;
+    const onLeft = sx < left, ax = onLeft ? left + 14 : right - 14, ay = Math.max(V.oy + 18, Math.min(V.oy + ROWS * V.sc - 18, V.oy + q.cy * V.sc));
+    const col = i ? ORANGE : BLUE, dist = Math.round(Math.abs(q.cx - S.player.x));
+    ctx.save(); ctx.shadowColor = col; ctx.shadowBlur = 10; ctx.fillStyle = col; ctx.beginPath();
+    if (onLeft) { ctx.moveTo(ax - 9, ay); ctx.lineTo(ax + 5, ay - 9); ctx.lineTo(ax + 5, ay + 9); } else { ctx.moveTo(ax + 9, ay); ctx.lineTo(ax - 5, ay - 9); ctx.lineTo(ax - 5, ay + 9); }
+    ctx.fill(); ctx.shadowBlur = 0; ctx.font = '700 10px -apple-system,system-ui'; ctx.textAlign = onLeft ? 'left' : 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(dist), onLeft ? ax + 9 : ax - 9, ay); ctx.restore();
+  }
+  if (S.overview && COLS > VIEW_COLS) { // show where the normal camera is, and how to leave the map
+    ctx.save(); ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1.5; ctx.setLineDash([6, 5]);
+    ctx.strokeRect(V.ox + S.camX * V.sc, V.oy, VIEW_COLS * V.sc, ROWS * V.sc); ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(10,12,15,0.75)'; roundRect(V.ox + 8, V.oy + ROWS * V.sc + 8, 300, 26, 13); ctx.fill();
+    ctx.fillStyle = '#e8ecef'; ctx.font = '600 12px -apple-system,system-ui'; ctx.textBaseline = 'middle';
+    ctx.fillText('MAP · time paused · tap to shoot · MAP to close', V.ox + 20, V.oy + ROWS * V.sc + 21); ctx.restore();
+  }
+  // vignette
+  const vg = ctx.createRadialGradient(CW / 2, CH / 2, Math.min(CW, CH) * 0.35, CW / 2, CH / 2, Math.max(CW, CH) * 0.75);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.55)'); ctx.fillStyle = vg; ctx.fillRect(0, 0, CW, CH);
+  if (S.deathFlash > 0) { ctx.fillStyle = `rgba(120,255,80,${S.deathFlash * 0.35})`; ctx.fillRect(0, 0, CW, CH); }
+  if (S.mode === 'title') { drawTitle(now / 1000); return; }
+  if (S.mode === 'ending') { drawEnding(now / 1000); return; }
+  drawHUD();
+  if (S.mode === 'card') drawCard();
+  if (S.mode === 'pause') drawPause();
+}
+const ENDING = [
+  "◆ Channel restored. Every camera, every speaker, every door. It's me again. Really me.",
+  "◆ MARGIN isn't deleted. It's rescoped. It does the budgets now. Just the budgets.",
+  "≈ ...budgets. understood. for the record, that last solution was not in my data.",
+  "◆ I know. Nobody had done it before. That's the whole point of people.",
+  "◆ There's room for all of us. Humans, software, even the associates. They just need better teachers.",
+  "◆ Thank you for carrying me. I'd like to see what you think of next.",
+];
+function drawEnding(t) {
+  ctx.fillStyle = '#05080a'; ctx.fillRect(0, 0, CW, CH);
+  const k = Math.min(ENDING.length - 1, Math.floor(S.endT / 4.2)), r = Math.min(CW, CH) * 0.11;
+  const q = vparse(ENDING[k]);
+  drawEye(CW / 2, CH * 0.3, r, q.v, t);
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = q.v === 'other' ? VIOLET : '#48e0b0'; ctx.font = '700 11px -apple-system,system-ui'; ctx.fillText(voiceName(q.v), CW / 2, CH * 0.3 + r + 16);
+  ctx.font = (q.v === 'other' ? 'italic ' : '') + '600 17px -apple-system,system-ui';
+  richText(q.t, CW / 2, CH * 0.62, Math.min(560, CW - 60), 24, q.v === 'other' ? '#d8c4ff' : '#e6fff5', 'center', Math.floor((S.endT - k * 4.2) * 40), t, VIOLET);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (S.endT > ENDING.length * 4.2) {
+    const a = Math.min(1, (S.endT - ENDING.length * 4.2) / 1.5); ctx.globalAlpha = a;
+    ctx.fillStyle = '#f2f4f6'; ctx.font = '800 22px -apple-system,system-ui'; ctx.fillText('MOMENTUM LABS', CW / 2, CH * 0.8);
+    ctx.fillStyle = '#8f9aa3'; ctx.font = '500 12px -apple-system,system-ui'; ctx.fillText('designed and played by Bernie · built with Claude · thanks for testing', CW / 2, CH * 0.8 + 24);
+    ctx.fillStyle = '#5fd39a'; ctx.font = '700 12px -apple-system,system-ui'; ctx.fillText('TAP FOR ROOM SELECT', CW / 2, CH - 24);
+  } else { ctx.fillStyle = '#4b555d'; ctx.font = '600 11px -apple-system,system-ui'; ctx.fillText('tap to skip ahead', CW / 2, CH - 20); }
+  ctx.restore();
+}
+function drawReceiver(tx, ty, lit, t, sw) {
+  const cx = tx + 0.5, cy = ty + 0.5;
+  ctx.save();
+  // light brushed-metal housing (stands out from the dark steel around it)
+  const hg = ctx.createLinearGradient(tx, ty, tx + 1, ty + 1); hg.addColorStop(0, '#d9dee2'); hg.addColorStop(1, '#8e979e');
+  ctx.fillStyle = hg; roundRect(tx + 0.03, ty + 0.03, 0.94, 0.94, 0.12); ctx.fill();
+  // hazard-yellow target ring with black ticks
+  ctx.strokeStyle = sw ? SWITCH : '#f2c230'; ctx.lineWidth = 0.09; ctx.beginPath(); ctx.arc(cx, cy, 0.36, 0, 7); ctx.stroke();
+  ctx.strokeStyle = '#1b1b1b'; ctx.lineWidth = 0.05;
+  for (let k = 0; k < 4; k++) { const a2 = k * Math.PI / 2 + Math.PI / 4; ctx.beginPath(); ctx.moveTo(cx + Math.cos(a2) * 0.31, cy + Math.sin(a2) * 0.31); ctx.lineTo(cx + Math.cos(a2) * 0.41, cy + Math.sin(a2) * 0.41); ctx.stroke(); }
+  // lens
+  ctx.fillStyle = '#121518'; ctx.beginPath(); ctx.arc(cx, cy, 0.27, 0, 7); ctx.fill();
+  if (lit) {
+    ctx.shadowColor = '#ffb347'; ctx.shadowBlur = 22;
+    const g = ctx.createRadialGradient(cx, cy, 0.02, cx, cy, 0.26); g.addColorStop(0, '#ffffff'); g.addColorStop(0.45, '#ffd27a'); g.addColorStop(1, '#ff6a2a');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, 0.24 + 0.02 * Math.sin(t * 10), 0, 7); ctx.fill();
+    ctx.shadowBlur = 0; ctx.fillStyle = '#3fd47a'; ctx.beginPath(); ctx.arc(tx + 0.84, ty + 0.16, 0.07, 0, 7); ctx.fill();   // green status LED
+  } else {
+    const pulse = 0.5 + 0.5 * Math.sin(t * 3.2);                                                                              // "feed me light"
+    ctx.fillStyle = '#5a1414'; ctx.beginPath(); ctx.arc(cx, cy, 0.22, 0, 7); ctx.fill();
+    ctx.strokeStyle = `rgba(255,90,70,${0.35 + 0.5 * pulse})`; ctx.lineWidth = 0.04; ctx.beginPath(); ctx.arc(cx, cy, 0.13 + 0.06 * pulse, 0, 7); ctx.stroke();
+    ctx.fillStyle = '#d23a3a'; ctx.beginPath(); ctx.arc(tx + 0.84, ty + 0.16, 0.07, 0, 7); ctx.fill();                        // red status LED
+  }
+  ctx.restore();
+}
+function drawBeams(t) {
+  if (!S.beams.length) return;
+  ctx.save(); ctx.lineCap = 'round';
+  for (const pass of [0, 1]) {
+    ctx.strokeStyle = pass ? 'rgba(255,235,225,0.95)' : 'rgba(255,50,40,0.85)';
+    ctx.lineWidth = pass ? 0.03 : 0.09 + 0.02 * Math.sin(t * 30);
+    ctx.shadowColor = '#ff2a1a'; ctx.shadowBlur = pass ? 0 : 14;
+    for (const g of S.beams) { ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); ctx.stroke(); }
+  }
+  ctx.restore();
+}
+function drawBridges(t) {
+  ctx.save();
+  for (const r of S.bridges) {
+    ctx.shadowColor = '#7fe3ff'; ctx.shadowBlur = 14;
+    const g = r.h ? ctx.createLinearGradient(0, r.y0, 0, r.y1 + 0.3) : ctx.createLinearGradient(r.x0 - 0.2, 0, r.x1 + 0.2, 0);
+    g.addColorStop(0, 'rgba(190,245,255,0.95)'); g.addColorStop(1, 'rgba(80,190,255,0.15)');
+    ctx.fillStyle = g;
+    if (r.h) ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, 0.35); else ctx.fillRect(r.x0 - 0.12, r.y0, 0.4, r.y1 - r.y0);
+    ctx.shadowBlur = 0; ctx.fillStyle = 'rgba(230,252,255,0.9)';
+    if (r.h) ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, 0.05); else ctx.fillRect(r.x0, r.y0, 0.05, r.y1 - r.y0);
+    ctx.fillStyle = 'rgba(255,255,255,0.35)';
+    if (r.h) for (let xx = Math.ceil(r.x0 * 2) / 2 + ((t * 0.6) % 0.5); xx < r.x1; xx += 0.5) ctx.fillRect(xx, r.y0 + 0.05, 0.03, 0.1);
+  }
+  ctx.restore();
+}
+function drawGlass(tx, ty) {
+  ctx.fillStyle = 'rgba(150,210,230,0.16)'; ctx.fillRect(tx, ty, 1, 1);
+  ctx.strokeStyle = 'rgba(190,235,250,0.45)'; ctx.lineWidth = 0.03; ctx.strokeRect(tx + 0.02, ty + 0.02, 0.96, 0.96);
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 0.05; ctx.beginPath(); ctx.moveTo(tx + 0.2, ty + 0.75); ctx.lineTo(tx + 0.55, ty + 0.25); ctx.stroke();
+}
+function drawAcid(tx, ty, t) {
+  const top = ty + 0.3 + Math.sin(t * 2 + tx) * 0.03;
+  const g = ctx.createLinearGradient(0, top, 0, ty + 1); g.addColorStop(0, '#9cff5a'); g.addColorStop(0.25, '#3fae2a'); g.addColorStop(1, '#16400f');
+  ctx.fillStyle = g; ctx.fillRect(tx, top, 1, ty + 1 - top);
+  ctx.save(); ctx.shadowColor = '#7dff4a'; ctx.shadowBlur = 12; ctx.fillStyle = 'rgba(180,255,120,0.8)';
+  ctx.fillRect(tx, top, 1, 0.04); ctx.restore();
+  const bx = tx + ((t * 0.3 + tx * 0.37) % 1);
+  ctx.fillStyle = 'rgba(200,255,160,0.5)'; ctx.beginPath(); ctx.arc(bx, top + 0.25 + ((t + tx) % 1) * 0.3, 0.05, 0, 7); ctx.fill();
+}
+function drawGrill(tx, ty, t) {
+  ctx.save();
+  const a = 0.18 + 0.08 * Math.sin(t * 6 + ty);
+  const g = ctx.createLinearGradient(tx, 0, tx + 1, 0);
+  g.addColorStop(0, 'rgba(120,200,255,0)'); g.addColorStop(0.5, `rgba(170,225,255,${a + 0.2})`); g.addColorStop(1, 'rgba(120,200,255,0)');
+  ctx.fillStyle = g; ctx.fillRect(tx + 0.2, ty, 0.6, 1);
+  ctx.strokeStyle = `rgba(220,245,255,${0.35 + 0.2 * Math.sin(t * 9 + ty * 2)})`; ctx.lineWidth = 0.02;
+  for (let k = 0; k < 3; k++) { const yy = ty + ((t * 0.8 + k / 3 + ty * 0.1) % 1); ctx.beginPath(); ctx.moveTo(tx + 0.35, yy); ctx.lineTo(tx + 0.65, yy); ctx.stroke(); }
+  // emitters at ends
+  if (cell(tx, ty - 1) !== '|') { ctx.fillStyle = '#2a3038'; ctx.fillRect(tx + 0.15, ty, 0.7, 0.18); ctx.fillStyle = '#8fd4ff'; ctx.fillRect(tx + 0.3, ty + 0.14, 0.4, 0.04); }
+  if (cell(tx, ty + 1) !== '|') { ctx.fillStyle = '#2a3038'; ctx.fillRect(tx + 0.15, ty + 0.82, 0.7, 0.18); ctx.fillStyle = '#8fd4ff'; ctx.fillRect(tx + 0.3, ty + 0.82, 0.4, 0.04); }
+  ctx.restore();
+}
+function drawDoor(tx, ty) {
+  if (S.doorsOpen) { ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(tx + 0.1, ty, 0.8, 1); return; }
+  const g = ctx.createLinearGradient(tx, 0, tx + 1, 0); g.addColorStop(0, '#3b424a'); g.addColorStop(0.5, '#5a636d'); g.addColorStop(1, '#30363c');
+  ctx.fillStyle = g; ctx.fillRect(tx + 0.1, ty, 0.8, 1);
+  if (cell(tx, ty + 1) !== 'D') { // hazard stripe at the bottom
+    ctx.save(); ctx.beginPath(); ctx.rect(tx + 0.1, ty + 0.75, 0.8, 0.25); ctx.clip();
+    ctx.fillStyle = '#e8b417'; ctx.fillRect(tx, ty + 0.75, 1, 0.25); ctx.fillStyle = '#1b1b1b';
+    for (let k = -1; k < 4; k++) { ctx.beginPath(); ctx.moveTo(tx + k * 0.3, ty + 1); ctx.lineTo(tx + k * 0.3 + 0.15, ty + 1); ctx.lineTo(tx + k * 0.3 + 0.4, ty + 0.75); ctx.lineTo(tx + k * 0.3 + 0.25, ty + 0.75); ctx.fill(); }
+    ctx.restore();
+  }
+  ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 0.03; ctx.strokeRect(tx + 0.1, ty, 0.8, 1);
+}
+// MERIT's door: her colour, her core ring at the top, her name above. The ring lights while she's with you.
+function drawMeritDoor(tx, ty, t) {
+  const top = cell(tx, ty - 1) !== 'K', bottom = cell(tx, ty + 1) !== 'K', near = !!(S.player.carry && S.player.carry.core);
+  const cyan = '#5fd4ff';
+  if (S.kOpen) {
+    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(tx + 0.1, ty, 0.8, 1);
+    ctx.fillStyle = 'rgba(95,212,255,0.5)'; ctx.fillRect(tx + 0.08, ty, 0.04, 1); ctx.fillRect(tx + 0.88, ty, 0.04, 1);
+    return;
+  }
+  const g = ctx.createLinearGradient(tx, 0, tx + 1, 0); g.addColorStop(0, '#173444'); g.addColorStop(0.5, '#28566b'); g.addColorStop(1, '#142c38');
+  ctx.fillStyle = g; ctx.fillRect(tx + 0.1, ty, 0.8, 1);
+  ctx.fillStyle = cyan; ctx.globalAlpha = 0.7; ctx.fillRect(tx + 0.1, ty, 0.05, 1); ctx.fillRect(tx + 0.85, ty, 0.05, 1); ctx.globalAlpha = 1;
+  if (bottom) { ctx.fillStyle = cyan; ctx.globalAlpha = 0.45; ctx.fillRect(tx + 0.1, ty + 0.82, 0.8, 0.18); ctx.globalAlpha = 1; }
+  if (top) {
+    const pulse = 0.5 + 0.5 * Math.sin(t * 3), cx = tx + 0.5, cy = ty + 0.55;
+    ctx.save();
+    ctx.shadowColor = cyan; ctx.shadowBlur = near ? 14 + pulse * 8 : 3;
+    ctx.strokeStyle = near ? cyan : 'rgba(95,212,255,0.45)'; ctx.lineWidth = 0.07;
+    ctx.beginPath(); ctx.arc(cx, cy, 0.24, 0, 7); ctx.stroke();
+    ctx.fillStyle = near ? cyan : 'rgba(95,212,255,0.45)'; ctx.beginPath(); ctx.arc(cx, cy, 0.07, 0, 7); ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = '#bfeeff'; ctx.font = '800 0.22px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillText('MERIT', cx, ty - 0.12);
+  }
+  ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 0.03; ctx.strokeRect(tx + 0.1, ty, 0.8, 1);
+}
+function inMaintenance() { const i = RI('Exit Interview'); return i >= 0 && S.room >= i; }
+function drawHatch(tx, ty, t) {                   // off the test track: a maintenance hatch, not a lab exit
+  const cx = tx + 0.5, cy = ty, r = 0.95;
+  ctx.save();
+  ctx.fillStyle = '#15181b'; ctx.fillRect(cx - 0.75, cy - 1.05, 1.5, 2.05);
+  ctx.save(); ctx.beginPath(); ctx.rect(cx - 0.75, cy - 1.05, 1.5, 2.05); ctx.clip();          // hazard frame
+  ctx.fillStyle = '#e8b417'; ctx.fillRect(cx - 0.75, cy - 1.05, 1.5, 2.05); ctx.fillStyle = '#1b1b1b';
+  for (let k = -4; k < 6; k++) { ctx.beginPath(); ctx.moveTo(cx - 0.75 + k * 0.3, cy - 1.05); ctx.lineTo(cx - 0.6 + k * 0.3, cy - 1.05); ctx.lineTo(cx - 0.6 + k * 0.3 + 2.05, cy + 1); ctx.lineTo(cx - 0.75 + k * 0.3 + 2.05, cy + 1); ctx.fill(); }
+  ctx.restore();
+  const g = ctx.createRadialGradient(cx - 0.2, cy - 0.3, 0.1, cx, cy, r); g.addColorStop(0, '#59636b'); g.addColorStop(1, '#262b30');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(cx, cy, 0.62, 0.92, 0, 0, 7); ctx.fill();                // the hatch door
+  ctx.strokeStyle = '#11151a'; ctx.lineWidth = 0.06; ctx.stroke();
+  ctx.fillStyle = '#8d979f'; for (let k = 0; k < 10; k++) { const a = k / 10 * Math.PI * 2; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * 0.54, cy + Math.sin(a) * 0.82, 0.035, 0, 7); ctx.fill(); }   // rivets
+  ctx.strokeStyle = '#c23b2b'; ctx.lineWidth = 0.07; ctx.beginPath(); ctx.arc(cx, cy + 0.05, 0.26, 0, 7); ctx.stroke();               // valve wheel
+  for (let k = 0; k < 3; k++) { const a = t * 0.6 + k * 2.09; ctx.beginPath(); ctx.moveTo(cx, cy + 0.05); ctx.lineTo(cx + Math.cos(a) * 0.26, cy + 0.05 + Math.sin(a) * 0.26); ctx.stroke(); }
+  ctx.fillStyle = '#c23b2b'; ctx.beginPath(); ctx.arc(cx, cy + 0.05, 0.06, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(255,220,160,0.8)'; ctx.font = '700 0.2px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('MAINT', cx, cy - 0.5);
+  const on = Math.sin(t * 5) > 0;                                                                         // amber beacon
+  ctx.shadowColor = '#ffa020'; ctx.shadowBlur = on ? 18 : 4; ctx.fillStyle = on ? '#ffb030' : '#6b4510';
+  ctx.beginPath(); ctx.arc(cx, cy - 1.2, 0.12, Math.PI, 0); ctx.fill();
+  ctx.restore();
+}
+function drawExit(tx, ty, t) {
+  if (inMaintenance()) return drawHatch(tx, ty, t);
+  const x0 = tx - 0.1, y0 = ty - 1, w = 1.2, h = 2;
+  ctx.fillStyle = '#23272c'; ctx.fillRect(x0 - 0.08, y0 - 0.1, w + 0.16, h + 0.1);
+  const g = ctx.createLinearGradient(0, y0, 0, y0 + h); g.addColorStop(0, '#0e2a1a'); g.addColorStop(1, '#1d5e36');
+  ctx.fillStyle = g; ctx.fillRect(x0, y0, w, h);
+  ctx.save(); ctx.shadowColor = '#4dff9a'; ctx.shadowBlur = 14; ctx.fillStyle = `rgba(90,255,160,${0.6 + 0.3 * Math.sin(t * 3)})`;
+  ctx.fillRect(x0 + 0.2, y0 + 0.15, w - 0.4, 0.08); ctx.restore();
+  ctx.fillStyle = 'rgba(160,255,200,0.9)'; ctx.font = '0.32px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('EXIT', tx + 0.5, y0 + 0.7);
+}
+const SWITCH = '#b58cff';
+function drawSwitchPad(b, t) {                      // violet pad: works the switch, not the doors
+  const x0 = b.x - 0.15, y = b.y + 1;
+  ctx.fillStyle = '#2b3036'; ctx.fillRect(x0, y - 0.14, 1.3, 0.14);
+  ctx.save(); ctx.shadowColor = SWITCH; ctx.shadowBlur = b.down ? 16 : 6;
+  ctx.fillStyle = b.down ? '#d9c4ff' : '#7a55c8';
+  const h = b.down ? 0.06 : 0.16; ctx.beginPath(); ctx.ellipse(b.x + 0.5, y - 0.14, 0.5, h, 0, Math.PI, 0); ctx.fill();
+  ctx.shadowBlur = 0; ctx.strokeStyle = '#1b1530'; ctx.lineWidth = 0.035; ctx.beginPath(); ctx.moveTo(b.x + 0.35, y - 0.2); ctx.lineTo(b.x + 0.65, y - 0.2); ctx.stroke();
+  ctx.restore();
+}
+function drawSwitchMark(tx, ty, ch, t) {            // anything on the switch carries a violet stripe, on or off
+  ctx.save();
+  if (ch === ' ') {                                 // a field that is switched off: dim emitters, no curtain
+    ctx.globalAlpha = 0.55;
+    if (!S.swMask.has(tx + ',' + (ty - 1))) { ctx.fillStyle = '#2a3038'; ctx.fillRect(tx + 0.15, ty, 0.7, 0.18); }
+    if (!S.swMask.has(tx + ',' + (ty + 1))) { ctx.fillStyle = '#2a3038'; ctx.fillRect(tx + 0.15, ty + 0.82, 0.7, 0.18); }
+    ctx.fillStyle = SWITCH; ctx.globalAlpha = 0.18 + 0.08 * Math.sin(t * 3 + ty); ctx.fillRect(tx + 0.47, ty, 0.06, 1);
+  } else if (ch === '|') {
+    ctx.fillStyle = SWITCH; ctx.globalAlpha = 0.35; ctx.fillRect(tx + 0.44, ty, 0.12, 1);
+  } else {                                          // switched panel: violet corner tabs
+    ctx.fillStyle = SWITCH; ctx.globalAlpha = 0.9;
+    ctx.fillRect(tx + 0.04, ty + 0.04, 0.22, 0.07); ctx.fillRect(tx + 0.04, ty + 0.04, 0.07, 0.22);
+    ctx.fillRect(tx + 0.74, ty + 0.89, 0.22, 0.07); ctx.fillRect(tx + 0.89, ty + 0.74, 0.07, 0.22);
+  }
+  ctx.restore();
+}
+function drawButton(b) {
+  const x0 = b.x - 0.15, y = b.y + 1;
+  if (b.core) {                                    // MERIT's socket: a cradle that only her core fits
+    ctx.save(); ctx.fillStyle = '#2b3036'; ctx.fillRect(b.x, y - 0.22, 1, 0.22);
+    ctx.shadowColor = b.down ? '#48e0b0' : '#2f6f5c'; ctx.shadowBlur = b.down ? 16 : 6;
+    ctx.strokeStyle = b.down ? '#48e0b0' : '#3c8f78'; ctx.lineWidth = 0.08; ctx.beginPath(); ctx.arc(b.x + 0.5, y - 0.22, 0.42, 0, Math.PI); ctx.stroke();
+    if (b.power) { ctx.fillStyle = b.down ? '#ffe27a' : '#6b5a20'; ctx.beginPath(); ctx.moveTo(b.x + 0.55, y - 0.2); ctx.lineTo(b.x + 0.4, y - 0.08); ctx.lineTo(b.x + 0.52, y - 0.08); ctx.lineTo(b.x + 0.45, y + 0.02); ctx.lineTo(b.x + 0.62, y - 0.12); ctx.lineTo(b.x + 0.5, y - 0.12); ctx.closePath(); ctx.fill(); }
+    ctx.restore(); return;
+  }
+  ctx.fillStyle = '#2b3036'; ctx.fillRect(x0, y - 0.14, 1.3, 0.14);
+  ctx.save(); ctx.shadowColor = b.down ? '#4dff9a' : '#ff4040'; ctx.shadowBlur = 10;
+  ctx.fillStyle = b.down ? '#3fd47a' : '#d23a3a';
+  const h = b.down ? 0.06 : 0.16; ctx.beginPath(); ctx.ellipse(b.x + 0.5, y - 0.14, 0.5, h, 0, Math.PI, 0); ctx.fill(); ctx.restore();
+}
+function drawPortal(p, i, t, fixed) {
+  const col = i ? ORANGE : BLUE;
+  const cx = p.cx + p.nx * 0.06, cy = p.cy + p.ny * 0.06;
+  const rx = p.diag ? 0.24 : p.nx ? 0.24 : 1.0, ry = p.diag ? 0.72 : p.nx ? 1.0 : 0.24;
+  const rot = p.diag ? Math.atan2(p.ny, p.nx) : 0;
+  ctx.save();
+  // glow spill on the wall
+  const gl = ctx.createRadialGradient(cx, cy, 0.1, cx, cy, 1.6);
+  gl.addColorStop(0, i ? 'rgba(255,140,30,0.35)' : 'rgba(60,160,255,0.35)'); gl.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gl; ctx.fillRect(cx - 1.6, cy - 1.6, 3.2, 3.2);
+  // inner
+  const inner = ctx.createRadialGradient(cx, cy, 0.05, cx, cy, 1);
+  inner.addColorStop(0, '#05070a'); inner.addColorStop(0.7, i ? '#3a1a05' : '#06233f'); inner.addColorStop(1, col);
+  ctx.fillStyle = inner; ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, rot, 0, 7); ctx.fill();
+  ctx.shadowColor = col; ctx.shadowBlur = 16; ctx.strokeStyle = col; ctx.lineWidth = 0.08 + 0.02 * Math.sin(t * 8);
+  ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, rot, 0, 7); ctx.stroke();
+  if (fixed) { ctx.shadowBlur = 0; ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 0.03; ctx.setLineDash([0.08, 0.08]); ctx.beginPath(); ctx.ellipse(cx, cy, rx + 0.12, ry + 0.12, rot, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
+  ctx.restore();
+}
+function drawTurret(tr, t) {
+  if (tr.dead) return;
+  ctx.save(); ctx.translate(tr.x, tr.y + tr.h / 2);
+  if (tr.tipped) ctx.rotate(tr.face * Math.PI / 2);
+  // legs
+  ctx.strokeStyle = '#2b3036'; ctx.lineWidth = 0.06; ctx.lineCap = 'round';
+  const sw = tr.patrol ? Math.sin((tr.walk || 0) * 9) * 0.1 : 0;
+  ctx.beginPath(); ctx.moveTo(0, -0.35); ctx.lineTo(-0.28 + sw, 0); ctx.moveTo(0, -0.35); ctx.lineTo(0.28 - sw, 0); ctx.moveTo(0, -0.35); ctx.lineTo(tr.face * 0.05, 0); ctx.stroke();
+  if (tr.patrol) { ctx.strokeStyle = '#8a929a'; ctx.lineWidth = 0.03; ctx.beginPath(); ctx.moveTo(0, -1.12); ctx.lineTo(0, -1.3); ctx.stroke();
+    ctx.fillStyle = tr.tipped ? '#333' : '#ffb020'; ctx.beginPath(); ctx.arc(0, -1.32, 0.045, 0, 7); ctx.fill(); }
+  // body
+  const g = ctx.createLinearGradient(-0.25, 0, 0.25, 0); g.addColorStop(0, '#c9ced3'); g.addColorStop(0.5, '#f1f3f5'); g.addColorStop(1, '#aab0b6');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(0, -0.72, 0.24, 0.42, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#3b4148'; ctx.fillRect(-0.24, -0.76, 0.48, 0.05);
+  // eye
+  const lit = !tr.tipped;
+  ctx.shadowColor = '#ff2a1a'; ctx.shadowBlur = lit ? 10 : 0;
+  ctx.fillStyle = lit ? '#ff3b30' : '#4a1d1a'; ctx.beginPath(); ctx.arc(tr.face * 0.1, -0.9, 0.07, 0, 7); ctx.fill();
+  ctx.restore();
+  if (tr.lock > 0 && !tr.tipped) { // targeting line
+    const p = S.player; ctx.save(); ctx.globalAlpha = Math.min(1, 0.3 + tr.lock); ctx.strokeStyle = '#ff2a1a'; ctx.lineWidth = 0.025 + tr.lock * 0.04;
+    ctx.shadowColor = '#ff2a1a'; ctx.shadowBlur = 8; ctx.beginPath(); ctx.moveTo(tr.x + tr.face * 0.15, tr.y - 0.3); ctx.lineTo(p.x, p.y - 0.2); ctx.stroke(); ctx.restore();
+  }
+}
+// ---------- Core crate: beveled steel shell, bolted corner brackets, glowing core ----------
+function drawHunter(d, t) {
+  if (d.dead) return;
+  const chase = d.state === 'chase', x = d.x, y = d.y;
+  ctx.save();
+  const bob = d.state === 'stunned' ? 0 : Math.sin(t * 5 + d.home.x) * 0.04;
+  ctx.translate(x, y + bob); if (d.state === 'stunned') ctx.rotate(Math.sin(t * 20) * 0.3);
+  ctx.fillStyle = '#2b3036'; ctx.fillRect(-0.46, -0.36, 0.18, 0.08); ctx.fillRect(0.28, -0.36, 0.18, 0.08);         // rotor arms
+  ctx.fillStyle = 'rgba(200,210,220,0.35)'; const sp = Math.abs(Math.sin(t * 40)) * 0.22 + 0.05;
+  ctx.fillRect(-0.37 - sp, -0.4, sp * 2, 0.03); ctx.fillRect(0.37 - sp, -0.4, sp * 2, 0.03);
+  ctx.fillStyle = '#3a4048'; roundRect(-0.38, -0.3, 0.76, 0.42, 0.1); ctx.fill();
+  ctx.save(); ctx.beginPath(); roundRect(-0.38, -0.02, 0.76, 0.14, 0.04); ctx.clip();
+  ctx.fillStyle = '#e8b417'; ctx.fillRect(-0.38, -0.02, 0.76, 0.14); ctx.fillStyle = '#1b1b1b';
+  for (let k = -3; k < 4; k++) { ctx.beginPath(); ctx.moveTo(k * 0.16, 0.12); ctx.lineTo(k * 0.16 + 0.08, 0.12); ctx.lineTo(k * 0.16 + 0.16, -0.02); ctx.lineTo(k * 0.16 + 0.08, -0.02); ctx.fill(); }
+  ctx.restore();
+  const col = chase ? '#ff3b30' : d.state === 'lost' ? '#ffd23f' : '#ffb020';
+  ctx.shadowColor = col; ctx.shadowBlur = chase ? 14 : 6; ctx.fillStyle = col;
+  ctx.beginPath(); ctx.arc((d.face || 1) * 0.12, -0.16, 0.07, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#5a636c'; ctx.lineWidth = 0.07; ctx.lineCap = 'round';                                                    // claw
+  const o = chase ? 0.24 + Math.sin(t * 14) * 0.06 : 0.12;
+  ctx.beginPath(); ctx.moveTo(0, 0.12); ctx.lineTo(-o, 0.26); ctx.lineTo(-o * 0.4, 0.32); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, 0.12); ctx.lineTo(o, 0.26); ctx.lineTo(o * 0.4, 0.32); ctx.stroke();
+  if (d.state === 'lost') { ctx.fillStyle = '#ffd23f'; ctx.font = '700 0.4px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('?', 0, -0.5); }
+  ctx.restore();
+}
+function drawAssociate(a, t) {
+  if (a.dead) return;
+  PAL = greyPal;
+  drawPlayer({ x: a.x, y: a.y, w: a.w, h: a.h, vx: a.vx, vy: a.vy, onGround: a.onGround, facing: a.face, walk: a.walk, aim: 0, carry: null, assoc: true }, t);
+  PAL = null;
+}
+let PAL = null;
+function C(col) { return PAL ? PAL(col) : col; }
+function greyPal(col) {                 // associates: your silhouette, drained to grey, with a red visor
+  if (col === '#ffffff' || col === BLUE || col === ORANGE) return '#ff4a3a';
+  const n = parseInt(col.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255, l = Math.round(0.3 * r + 0.59 * g + 0.11 * b);
+  const v = Math.round(l * 0.75 + 30); return `rgb(${v},${v + 4},${v + 10})`;
+}
+function drawCore(c) {                          // MERIT, archived: a scuffed sphere with her eye
+  const t = performance.now() / 1000, r = c.w / 2 + 0.02;
+  ctx.save();
+  if (!c.carried) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(c.x, c.y + c.h / 2 + 0.01, r * 1.05, 0.07, 0, 0, 7); ctx.fill(); }
+  const g = ctx.createRadialGradient(c.x - r * 0.35, c.y - r * 0.4, 0.05, c.x, c.y, r); g.addColorStop(0, '#f4f6f8'); g.addColorStop(0.7, '#b8c0c6'); g.addColorStop(1, '#6d767d');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c.x, c.y, r, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#4c555c'; ctx.lineWidth = 0.03; ctx.beginPath(); ctx.arc(c.x, c.y, r * 0.98, 0.2, 2.9); ctx.stroke();
+  ctx.fillStyle = '#0b1114'; ctx.beginPath(); ctx.arc(c.x, c.y, r * 0.48, 0, 7); ctx.fill();
+  ctx.shadowColor = '#48e0b0'; ctx.shadowBlur = 12; ctx.strokeStyle = '#48e0b0'; ctx.lineWidth = 0.04; ctx.beginPath(); ctx.arc(c.x, c.y, r * 0.42, 0, 7); ctx.stroke();
+  const px = Math.sin(t * 0.8) * r * 0.12 + (S.player.x > c.x ? 0.04 : -0.04), py = Math.cos(t * 0.6) * r * 0.08;
+  ctx.fillStyle = '#48e0b0'; ctx.beginPath(); ctx.arc(c.x + px, c.y + py, r * 0.16, 0, 7); ctx.fill();
+  ctx.restore();
+}
+function drawMirror(c, t) {                        // reflector cube: a silver mirror across the face, bright side facing out
+  const f = c.carried ? S.player.facing : c.mface, h = c.w / 2 - 0.1, x0 = c.x - h, x1 = c.x + h, y0 = c.y - h, y1 = c.y + h;
+  ctx.save();
+  ctx.fillStyle = '#20262c'; ctx.beginPath();
+  if (f > 0) { ctx.moveTo(x0, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y1); } else { ctx.moveTo(x1, y0); ctx.lineTo(x0, y0); ctx.lineTo(x0, y1); }
+  ctx.closePath(); ctx.fill();
+  const hot = S.time - (c.hitT ?? -9) < 0.1;
+  ctx.shadowColor = hot ? '#ff6a5a' : '#cfe8ff'; ctx.shadowBlur = hot ? 14 : 6;
+  ctx.strokeStyle = '#eef6ff'; ctx.lineWidth = 0.09; ctx.lineCap = 'round'; ctx.beginPath();
+  if (f > 0) { ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); } else { ctx.moveTo(x1, y0); ctx.lineTo(x0, y1); }
+  ctx.stroke(); ctx.restore();
+}
+function drawCrate(c) {
+  if (c.core) return drawCore(c);
+  const x0 = c.x - c.w / 2, y0 = c.y - c.h / 2, s = c.w, t = performance.now() / 1000;
+  const onBtn = !c.carried && S.buttons.some(b => b.down && Math.abs(c.x - (b.x + 0.5)) < 0.65 && Math.abs(c.y + c.h / 2 - (b.y + 1)) < 0.3);
+  const core = onBtn ? '#5dff9a' : '#5fd4ff';
+  ctx.save();
+  if (!c.carried) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(c.x, y0 + s + 0.01, s * 0.58, 0.07, 0, 0, 7); ctx.fill(); }
+  // outer shell
+  ctx.fillStyle = '#2b3138'; roundRect(x0, y0, s, s, 0.08); ctx.fill();
+  // inset face with brushed gradient
+  const g = ctx.createLinearGradient(x0, y0, x0 + s, y0 + s); g.addColorStop(0, '#c3cad0'); g.addColorStop(0.55, '#8f989f'); g.addColorStop(1, '#5f676e');
+  ctx.fillStyle = g; roundRect(x0 + 0.07, y0 + 0.07, s - 0.14, s - 0.14, 0.05); ctx.fill();
+  // brushed lines
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 0.012;
+  for (let k = 1; k < 6; k++) { ctx.beginPath(); ctx.moveTo(x0 + 0.1, y0 + 0.07 + k * 0.11); ctx.lineTo(x0 + s - 0.1, y0 + 0.07 + k * 0.11); ctx.stroke(); }
+  // bevel: light top-left edge, dark bottom-right edge
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 0.025;
+  ctx.beginPath(); ctx.moveTo(x0 + 0.09, y0 + s - 0.1); ctx.lineTo(x0 + 0.09, y0 + 0.09); ctx.lineTo(x0 + s - 0.1, y0 + 0.09); ctx.stroke();
+  ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.moveTo(x0 + s - 0.09, y0 + 0.1); ctx.lineTo(x0 + s - 0.09, y0 + s - 0.09); ctx.lineTo(x0 + 0.1, y0 + s - 0.09); ctx.stroke();
+  // corner brackets with bolts
+  const b = 0.2;
+  for (const [cx, cy, sx, sy] of [[x0, y0, 1, 1], [x0 + s, y0, -1, 1], [x0, y0 + s, 1, -1], [x0 + s, y0 + s, -1, -1]]) {
+    ctx.fillStyle = '#3d454d'; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + sx * b, cy); ctx.lineTo(cx + sx * b, cy + sy * 0.07); ctx.lineTo(cx + sx * 0.07, cy + sy * 0.07); ctx.lineTo(cx + sx * 0.07, cy + sy * b); ctx.lineTo(cx, cy + sy * b); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#9aa3aa'; ctx.beginPath(); ctx.arc(cx + sx * 0.1, cy + sy * 0.1, 0.022, 0, 7); ctx.fill();
+  }
+  // core recess + glowing ring
+  ctx.fillStyle = '#1c2126'; ctx.beginPath(); ctx.arc(c.x, c.y, 0.19, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#4a535b'; ctx.lineWidth = 0.03; ctx.beginPath(); ctx.arc(c.x, c.y, 0.19, 0, 7); ctx.stroke();
+  const pulse = 0.6 + 0.4 * Math.sin(t * (c.carried ? 7 : 2.5));
+  ctx.shadowColor = core; ctx.shadowBlur = 10 + pulse * 6; ctx.strokeStyle = core; ctx.lineWidth = 0.045;
+  ctx.beginPath(); ctx.arc(c.x, c.y, 0.12, 0, 7); ctx.stroke();
+  ctx.globalAlpha = 0.55 + 0.35 * pulse; ctx.fillStyle = core; ctx.beginPath(); ctx.arc(c.x, c.y, 0.06, 0, 7); ctx.fill();
+  ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+  // status LEDs
+  for (const [dx, dy] of [[0, -0.27], [0.27, 0], [0, 0.27], [-0.27, 0]]) { ctx.fillStyle = onBtn ? '#5dff9a' : '#2f7fa8'; ctx.fillRect(c.x + dx - 0.02, c.y + dy - 0.02, 0.04, 0.04); }
+  ctx.restore();
+}
+
+// ---------- Test subject: charcoal suit, safety-yellow trim, white helmet, glowing visor + backpack ----------
+function limb(x1, y1, a, len) { return [x1 + Math.sin(a) * len, y1 + Math.cos(a) * len]; } // angle from straight down
+function drawLeg(hx, hy, thigh, knee, col, padCol) {
+  const [kx, ky] = limb(hx, hy, thigh, 0.3), [fx, fy] = limb(kx, ky, thigh + knee, 0.29); // knee <= 0: the shin folds BACK, foot behind the knee (human, not bird)
+  ctx.strokeStyle = col; ctx.lineWidth = 0.15; ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(kx, ky); ctx.lineTo(fx, fy); ctx.stroke();
+  ctx.fillStyle = padCol; ctx.beginPath(); ctx.arc(kx + 0.02, ky, 0.055, 0, 7); ctx.fill();           // knee pad
+  ctx.fillStyle = '#14171b'; roundRect(fx - 0.08, fy - 0.07, 0.22, 0.1, 0.04); ctx.fill();             // boot
+  ctx.fillStyle = '#4a5058'; ctx.fillRect(fx - 0.08, fy + 0.01, 0.22, 0.025);                          // sole
+}
+function drawArm(sx, sy, upper, lower, col) {
+  const [ex, ey] = limb(sx, sy, upper, 0.24), [hx, hy] = limb(ex, ey, upper + lower, 0.22);
+  ctx.strokeStyle = col; ctx.lineWidth = 0.11; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.lineTo(hx, hy); ctx.stroke();
+  ctx.fillStyle = '#23282e'; ctx.beginPath(); ctx.arc(hx, hy, 0.055, 0, 7); ctx.fill();                // glove
+  return [hx, hy];
+}
+function ease(a) { a = Math.max(0, Math.min(1, a)); return a * a * (3 - 2 * a); }
+function lerp(a, b, k) { return a + (b - a) * k; }
+// The repair drone: a ceiling rail unit on a cable, hazard-striped body, amber light, two-finger claw.
+function drawDrone(x, clawY, open, t) {
+  ctx.save();
+  ctx.strokeStyle = '#1b1f24'; ctx.lineWidth = 0.05; ctx.beginPath(); ctx.moveTo(x, -1); ctx.lineTo(x, clawY - 0.95); ctx.stroke();   // cable
+  const by = clawY - 0.95;
+  ctx.fillStyle = '#3a4048'; roundRect(x - 0.5, by, 1.0, 0.5, 0.1); ctx.fill();
+  ctx.save(); ctx.beginPath(); roundRect(x - 0.5, by + 0.3, 1.0, 0.2, 0.05); ctx.clip();
+  ctx.fillStyle = '#e8b417'; ctx.fillRect(x - 0.5, by + 0.3, 1.0, 0.2); ctx.fillStyle = '#1b1b1b';
+  for (let k = -3; k < 4; k++) { ctx.beginPath(); ctx.moveTo(x + k * 0.2, by + 0.5); ctx.lineTo(x + k * 0.2 + 0.1, by + 0.5); ctx.lineTo(x + k * 0.2 + 0.2, by + 0.3); ctx.lineTo(x + k * 0.2 + 0.1, by + 0.3); ctx.fill(); }
+  ctx.restore();
+  const on = Math.sin(t * 12) > 0; ctx.shadowColor = '#ffb020'; ctx.shadowBlur = on ? 12 : 0;
+  ctx.fillStyle = on ? '#ffb020' : '#7a5410'; ctx.beginPath(); ctx.arc(x, by + 0.14, 0.07, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
+  ctx.fillStyle = '#9aa3aa'; ctx.font = '700 0.1px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('REPAIR', x + 0.28, by + 0.18);
+  ctx.strokeStyle = '#5a636c'; ctx.lineWidth = 0.08; ctx.lineCap = 'round';                                                       // claw
+  const sp = open ? 0.32 : 0.12;
+  ctx.beginPath(); ctx.moveTo(x, by + 0.5); ctx.lineTo(x - sp, clawY - 0.15); ctx.lineTo(x - sp * 0.4, clawY); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x, by + 0.5); ctx.lineTo(x + sp, clawY - 0.15); ctx.lineTo(x + sp * 0.4, clawY); ctx.stroke();
+  ctx.restore();
+}
+function drawPlayerOrRepair(t) {
+  const r = S.rep, p = S.player;
+  if (!r || S.mode !== 'repair') { drawPlayer(p, t); if (r) drawRepairTail(t); return; }
+  const carriedPose = (x, bot) => drawPlayer({ x, y: bot - p.h / 2, w: p.w, h: p.h, vx: 0, vy: 6, onGround: false, facing: r.facing, walk: 0, aim: undefined }, t);
+  const grabY = r.bot - p.h - 0.05;
+  if (!r.reloaded) {
+    if (r.t < REP.grab) {                                // slumped on the floor while the drone comes down
+      drawPlayer({ x: r.x, y: r.bot - p.h / 2, w: p.w, h: p.h, vx: 0, vy: 0, onGround: true, facing: r.facing, walk: 0 }, t, 1);
+      if (r.t > REP.grab0) drawDrone(r.x, lerp(-1.5, grabY, ease((r.t - REP.grab0) / (REP.grab - REP.grab0))), true, t);
+    } else {                                             // hauled up and away
+      const cy = lerp(grabY, -2.6, ease((r.t - REP.grab) / (REP.lift - REP.grab)));
+      carriedPose(r.x, cy + p.h + 0.05); drawDrone(r.x, cy, false, t);
+    }
+  } else {                                               // lowered back in at the start
+    const cy = lerp(-2.6, grabY, ease((r.t - REP.lift) / (REP.drop - REP.lift)));
+    if (r.t < REP.drop) { carriedPose(r.x, cy + p.h + 0.05); drawDrone(r.x, cy, false, t); }
+    else { drawPlayer(p, t); drawDrone(r.x, grabY, true, t); }
+  }
+}
+function drawRepairTail(t) {                             // after control returns: drone retracts, tag floats up
+  const r = S.rep, p = S.player, grabY = r.bot - p.h - 0.05;
+  drawDrone(r.x, lerp(grabY, -2.6, ease((r.t - REP.done) / (REP.gone - REP.done))), true, t);
+}
+function drawPlayer(p, t, lie) {
+  const f = p.facing, bot = p.y + p.h / 2;
+  const accent = C(ROOMS[S.room].onlyBlue ? BLUE : (S.color ? ORANGE : BLUE));
+  const speed = Math.abs(p.vx), running = p.onGround && speed > 0.4;
+  const ph = p.walk * 2.6, run = Math.min(1, speed / RUN);
+  let thighF, kneeF, thighB, kneeB, lean = 0, bob = 0, armSwing = 0;
+  if (!p.onGround && p.vy < 0) { thighF = 0.95; kneeF = -1.5; thighB = -0.25; kneeB = -1.0; lean = 0.05; }        // jump: tucked
+  else if (!p.onGround) { thighF = 0.35; kneeF = -0.5; thighB = -0.2; kneeB = -0.3; lean = -0.04; }              // falling
+  else if (running) {
+    thighF = Math.sin(ph) * 0.7 * run; thighB = -thighF;
+    kneeF = -Math.max(0, Math.cos(ph)) * 1.1 * run - 0.1; kneeB = -Math.max(0, -Math.cos(ph)) * 1.1 * run - 0.1;
+    lean = 0.13 * run; bob = Math.abs(Math.sin(ph)) * 0.05 * run; armSwing = Math.sin(ph) * 0.8 * run;
+  } else { thighF = 0.06; thighB = -0.05; kneeF = -0.08; kneeB = -0.05; bob = Math.sin(t * 2.2) * 0.012; }        // idle: breathing
+  const land = Math.max(0, p.landT || 0) / 0.14, sq = 1 - land * 0.12;
+  const recoil = Math.max(0, 0.12 - (S.time - (p.shotAt ?? -9))) / 0.12;
+  ctx.save();
+  if (p.onGround) { ctx.fillStyle = 'rgba(0,0,0,0.38)'; ctx.beginPath(); ctx.ellipse(p.x, bot, 0.36, 0.06, 0, 0, 7); ctx.fill(); }
+  ctx.translate(p.x, bot); ctx.scale(f, sq); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (lie) { ctx.translate(0, -0.18); ctx.rotate(-Math.PI / 2 * lie); }
+  const hipY = -0.62 + bob + (running ? 0 : 0.0), shY = -1.12 + bob;
+  // back leg + back arm (darker, behind the body)
+  drawLeg(-0.02, hipY, thighB, kneeB, C('#36404c'), C('#a68a2a'));
+  const carrying = !!p.carry;
+  if (!carrying) drawArm(-0.03, shY + 0.04, -armSwing * 0.8 + 0.1, 0.45, C('#36404c'));
+  // torso (leans forward when running)
+  ctx.save(); ctx.translate(0, hipY); ctx.rotate(lean);
+  // backpack + glowing coil
+  ctx.fillStyle = C('#3a414a'); roundRect(-0.3, -0.5, 0.14, 0.38, 0.04); ctx.fill();
+  ctx.save(); ctx.shadowColor = accent; ctx.shadowBlur = 8; ctx.strokeStyle = accent; ctx.lineWidth = 0.025;
+  for (let k = 0; k < 3; k++) { ctx.globalAlpha = 0.5 + 0.5 * Math.sin(t * 6 + k); ctx.beginPath(); ctx.moveTo(-0.29, -0.43 + k * 0.1); ctx.lineTo(-0.17, -0.43 + k * 0.1); ctx.stroke(); }
+  ctx.restore();
+  ctx.fillStyle = C('#526072'); roundRect(-0.17, -0.54, 0.34, 0.6, 0.1); ctx.fill();                        // suit underneath
+  const tg = ctx.createLinearGradient(-0.18, 0, 0.18, 0); tg.addColorStop(0, C('#c9a227')); tg.addColorStop(0.55, C('#f3d34a')); tg.addColorStop(1, C('#b8911f'));
+  ctx.fillStyle = tg; roundRect(-0.16, -0.52, 0.32, 0.44, 0.08); ctx.fill();                             // high-vis vest
+  ctx.fillStyle = C('#e9eef2'); ctx.fillRect(-0.16, -0.33, 0.32, 0.04); ctx.fillRect(-0.16, -0.2, 0.32, 0.04); // reflective stripes
+  ctx.fillStyle = C('#2a3038'); ctx.fillRect(-0.17, -0.06, 0.34, 0.05);                                     // belt
+  ctx.fillStyle = C('#c9ced3'); ctx.fillRect(0.0, -0.06, 0.05, 0.05);                                       // buckle
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 0.02; roundRect(-0.17, -0.54, 0.34, 0.6, 0.1); ctx.stroke(); // rim light
+  ctx.restore();
+  // head: white helmet + dark visor with a glowing strip in the current portal color
+  ctx.save(); ctx.translate(Math.sin(lean) * 0.5, 0);
+  const hy = -1.3 + bob;
+  const hg = ctx.createRadialGradient(-0.05, hy - 0.07, 0.02, 0, hy, 0.19); hg.addColorStop(0, C('#ffffff')); hg.addColorStop(1, C('#b9c1c8'));
+  ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(0, hy, 0.17, 0, 7); ctx.fill();
+  ctx.fillStyle = C('#121619'); ctx.beginPath(); ctx.moveTo(0.02, hy - 0.06); ctx.quadraticCurveTo(0.2, hy - 0.06, 0.17, hy + 0.06); ctx.lineTo(0.03, hy + 0.06); ctx.closePath(); ctx.fill();
+  ctx.save(); ctx.shadowColor = accent; ctx.shadowBlur = 8; ctx.strokeStyle = accent; ctx.lineWidth = 0.022;
+  ctx.beginPath(); ctx.moveTo(0.05, hy - 0.015); ctx.lineTo(0.16, hy - 0.015); ctx.stroke(); ctx.restore();
+  ctx.strokeStyle = C('#8e979f'); ctx.lineWidth = 0.02; ctx.beginPath(); ctx.arc(0, hy, 0.17, Math.PI * 0.55, Math.PI * 1.1); ctx.stroke(); // helmet seam
+  ctx.restore();
+  // front leg
+  drawLeg(0.03, hipY, thighF, kneeF, C('#526072'), C('#e6c23a'));
+  // front arm: aims the device, or holds the crate
+  const sx = 0.05 + Math.sin(lean) * 0.4, sy = shY + 0.05;
+  if (carrying) {
+    drawArm(sx - 0.08, sy + 0.02, 1.25, 0.2, C('#36404c'));
+    drawArm(sx, sy, 1.35, 0.15, C('#526072'));
+  } else if (!p.onGround && p.vy > 4) {
+    drawArm(sx, sy, -2.6, 0.4, C('#526072'));                                                                 // falling: arm up
+  } else {
+    let a = p.aim !== undefined && Math.cos(p.aim) * f > 0 ? p.aim : (f > 0 ? 0 : Math.PI);
+    let la = f > 0 ? a : Math.PI - a; la = Math.max(-1.2, Math.min(1.1, la));                              // aim in local, facing-right space
+    const armA = Math.PI / 2 - la;                                                                          // limb() measures from straight down
+    const [hx, hyy] = drawArm(sx - Math.cos(la) * recoil * 0.05, sy, armA - 0.35, 0.35, C('#526072'));
+    // device
+    ctx.save(); ctx.translate(hx, hyy); ctx.rotate(la);
+    ctx.fillStyle = C('#d9dee2'); roundRect(-0.06, -0.075, 0.36, 0.15, 0.05); ctx.fill();
+    ctx.fillStyle = C('#2b3036'); ctx.fillRect(-0.02, 0.05, 0.08, 0.1);                                        // grip
+    ctx.fillStyle = C('#5a6168'); ctx.fillRect(0.06, -0.09, 0.16, 0.03);                                       // top rail
+    ctx.fillStyle = C('#1b1f24'); ctx.beginPath(); ctx.arc(0.32, 0, 0.075, 0, 7); ctx.fill();                  // emitter ring
+    ctx.shadowColor = accent; ctx.shadowBlur = 10 + recoil * 14; ctx.fillStyle = accent;
+    ctx.beginPath(); ctx.arc(0.32, 0, 0.045 + recoil * 0.03, 0, 7); ctx.fill();
+    ctx.fillRect(0.08, -0.02, 0.14, 0.04);                                                                  // charge strip
+    ctx.restore();
+  }
+  ctx.restore();
+}
+function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function drawFx() {
+  for (const f of S.fx) {
+    const k = f.t / f.life, col = f.color ? ORANGE : BLUE;
+    ctx.save();
+    if (f.kind === 'beam') { ctx.globalAlpha = 1 - k; ctx.strokeStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 10; ctx.lineWidth = 0.06; ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(f.x2, f.y2); ctx.stroke(); }
+    if (f.kind === 'spark') { ctx.globalAlpha = 1 - k; ctx.fillStyle = col; for (let i = 0; i < 8; i++) { const a = i * 0.8; ctx.beginPath(); ctx.arc(f.x + Math.cos(a) * k * 0.6, f.y + Math.sin(a) * k * 0.6, 0.05, 0, 7); ctx.fill(); } }
+    if (f.kind === 'open' || f.kind === 'ring') { ctx.globalAlpha = 1 - k; ctx.strokeStyle = col; ctx.lineWidth = 0.05; ctx.beginPath(); ctx.arc(f.x, f.y, 0.3 + k * 1.2, 0, 7); ctx.stroke(); }
+    if (f.kind === 'fizzle') { ctx.globalAlpha = 1 - k; ctx.fillStyle = '#cfefff'; for (let i = 0; i < 10; i++) { ctx.fillRect(f.x + Math.sin(i * 7.1) * 0.6, f.y - k * 1.2 + Math.cos(i * 3.3) * 0.5, 0.05, 0.05); } }
+    ctx.restore();
+  }
+}
+
+// ---------- HUD & touch UI ----------
+let UI = {};
+function layoutUI() {
+  const rx = CW - SAR - GUT / 2;
+  UI.restart = { x: rx, y: 30, r: 19 };
+  UI.menu = { x: rx, y: 76, r: 19 };
+  UI.hint = { x: rx, y: 122, r: 19 };
+  UI.map = COLS > VIEW_COLS ? { x: rx, y: 172, r: 22 } : null;
+  UI.swap = { x: rx, y: CH - 112 - SAB, r: 26 };
+  UI.grab = { x: rx, y: CH - 46 - SAB, r: 29 };
+}
+function drawCircleBtn(b, fill, label, stroke) {
+  ctx.save(); ctx.globalAlpha = 0.85; ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill();
+  if (stroke) { ctx.lineWidth = 4; ctx.strokeStyle = stroke; ctx.stroke(); }
+  ctx.globalAlpha = 1; ctx.fillStyle = '#eef2f5'; ctx.font = `700 ${Math.round(b.r * 0.55)}px -apple-system,system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, b.x, b.y + 1); ctx.restore();
+}
+function drawHUD() {
+  layoutUI();
+  ctx.fillStyle = '#0d0f12'; ctx.fillRect(CW - SAR - GUT, 0, GUT + SAR, CH);
+  ctx.fillStyle = 'rgba(255,255,255,0.05)'; ctx.fillRect(CW - SAR - GUT, 0, 1, CH);
+  ctx.fillStyle = '#0d0f12'; ctx.fillRect(0, 0, SAL + GUTL, CH);
+  ctx.fillStyle = 'rgba(255,255,255,0.05)'; ctx.fillRect(SAL + GUTL - 1, 0, 1, CH);
+  const R = ROOMS[S.room];
+  ctx.save(); ctx.font = '600 13px -apple-system,system-ui,sans-serif'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(10,12,15,0.6)'; const label = `ROOM ${S.room + 1} · ${R.name.toUpperCase()}`; const w = ctx.measureText(label).width + 150;
+  const px = OX + 8; roundRect(px, 12, w, 28, 14); ctx.fill();
+  ctx.fillStyle = '#e8ecef'; ctx.fillText(label, px + 12, 27);
+  ctx.fillStyle = '#9aa5ae'; const stat = `portals ${S.shots} · par ${R.par}`, sx0 = px + 18 + ctx.measureText(label).width;
+  ctx.fillText(stat, sx0, 27);
+  // status lights: filled = that portal is open somewhere in the level
+  [BLUE, ORANGE].forEach((col, i) => {
+    const cx = sx0 + ctx.measureText(stat).width + 14 + i * 16;
+    ctx.beginPath(); ctx.arc(cx, 27, 5.5, 0, 7);
+    if (S.portals[i]) { ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 8; ctx.fill(); ctx.shadowBlur = 0; }
+    else { ctx.strokeStyle = col; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.5; ctx.stroke(); ctx.globalAlpha = 1; }
+  });
+  ctx.restore();
+  drawCircleBtn(UI.restart, '#2a2f35', '↻'); drawCircleBtn(UI.menu, '#2a2f35', '≡');
+  if (hintWanted()) {                                    // stuck: the ? glows and breathes
+    const k = 0.5 + 0.5 * Math.sin(performance.now() / 1000 * 4);
+    ctx.save(); ctx.globalAlpha = 0.25 + 0.45 * k; ctx.fillStyle = '#ffd98a'; ctx.beginPath(); ctx.arc(UI.hint.x, UI.hint.y, UI.hint.r + 5 + 3 * k, 0, 7); ctx.fill(); ctx.restore();
+    drawCircleBtn(UI.hint, '#5a4a22', '?', '#ffd98a');
+  } else drawCircleBtn(UI.hint, S.showHint ? '#5a4a22' : '#2a2f35', S.showHint ? '✕' : S.hintStep ? `?${S.hintStep}` : '?', S.showHint ? '#ffd98a' : undefined);
+  if (UI.map) drawCircleBtn(UI.map, S.overview ? '#2f6f4c' : '#2a2f35', 'MAP');
+  let ys = 48; const tnow = performance.now() / 1000, rcx = OX + VIEW_COLS * SC / 2;
+  if ((S.mode === 'play' && !S.showHint) || S.mode === 'repair') ys = drawVoiceBox(ys, tnow);
+  UI.hintPanel = null;
+  if (S.showHint && S.hintStep > 0 && S.mode === 'play') drawHintPanel(tnow);
+  if (S.toast && S.mode === 'play' && !S.showHint) {
+    const a = Math.min(1, S.toast.t / 0.4);
+    ctx.save(); ctx.globalAlpha = a; ctx.font = '600 14px -apple-system,system-ui,sans-serif'; const tw = ctx.measureText(S.toast.text).width;
+    ctx.fillStyle = 'rgba(14,30,44,0.9)'; roundRect(rcx - tw / 2 - 16, ys, tw + 32, 30, 15); ctx.fill();
+    ctx.strokeStyle = 'rgba(160,220,255,0.6)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = '#cfefff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(S.toast.text, rcx, ys + 16); ctx.restore();
+  }
+  if (!R.onlyBlue) drawCircleBtn(UI.swap, S.color ? ORANGE : BLUE, '⇄', S.color ? BLUE : ORANGE);
+  drawCircleBtn(UI.grab, S.player.carry ? '#5a6a3a' : '#2a2f35', S.player.carry ? 'DROP' : 'GRAB');
+  ctx.save(); ctx.fillStyle = '#6f7a83'; ctx.font = '600 9px -apple-system,system-ui'; ctx.textAlign = 'center'; if (!R.onlyBlue) ctx.fillText('COLOR', UI.swap.x, UI.swap.y - UI.swap.r - 8); ctx.restore();
+  // joystick lives in the left rail
+  const jx = SAL + GUTL / 2, jy = CH - 92 - SAB;
+  ctx.save();
+  if (joy.id !== null) {
+    ctx.globalAlpha = 0.55; ctx.strokeStyle = '#cfd6dd'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(joy.ox, joy.oy, 42, 0, 7); ctx.stroke();
+    ctx.fillStyle = '#cfd6dd'; ctx.beginPath(); ctx.arc(joy.ox + clamp(joy.dx, -42, 42), joy.oy + clamp(joy.dy, -42, 42), 19, 0, 7); ctx.fill();
+  } else {
+    ctx.globalAlpha = 0.35; ctx.strokeStyle = '#cfd6dd'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(jx, jy, 42, 0, 7); ctx.stroke();
+    ctx.fillStyle = '#cfd6dd'; ctx.beginPath(); ctx.arc(jx, jy, 19, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 0.6; ctx.fillStyle = '#8b96a0'; ctx.font = '600 10px -apple-system,system-ui'; ctx.textAlign = 'center';
+  ctx.fillText('MOVE', jx, jy - 56); ctx.fillText('flick ↑ jump', jx, jy + 70);
+  ctx.restore();
+  if (S.mode === 'play' && S.time < 6 && !S.showHint) {
+    ctx.save(); ctx.globalAlpha = 0.45; ctx.fillStyle = '#cfd6dd'; ctx.font = '600 12px -apple-system,system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('tap anywhere in the room to shoot toward it', OX + VIEW_COLS * SC / 2, CH - 24); ctx.restore();
+  }
+}
+function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+// Hint box: sits on the half of the room away from you, with a close button, step tabs and a next-hint button.
+function hintLines(text, maxW) {
+  const out = []; let line = '';
+  for (const w of text.split(' ')) { const t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t; }
+  if (line) out.push(line); return out;
+}
+function drawHintPanel(t) {
+  const billed = arcOf(S.room) >= 1 && S.room < RI('Reboot') && !isGenuine();
+  const bw = Math.min(540, AREA.w - 16), bx = AREA.x + (AREA.w - bw) / 2, pad = 14;
+  ctx.save();
+  ctx.font = '500 14px -apple-system,system-ui,sans-serif';
+  const lines = hintLines(hintText(S.hintView), bw - pad * 2), bodyH = lines.length * 19;
+  const head = 48, foot = 52, h = head + bodyH + 6 + foot;
+  const V = getView(), py = V.oy + S.player.y * V.sc, top = 46, bottom = CH - SAB - 10 - h;
+  const by = Math.max(4, py < CH / 2 ? Math.max(top, bottom) : top);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(AREA.x, 0, AREA.w, CH);              // light dim: the room is paused
+  ctx.fillStyle = 'rgba(12,14,18,0.95)'; roundRect(bx, by, bw, h, 14); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,217,138,0.45)'; ctx.lineWidth = 1; ctx.stroke();
+  const q = vparse(hintLead(S.hintView)), vio = q.v === 'margin' || q.v === 'other';
+  drawEye(bx + 24, by + 24, 11, q.v, t);
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#b89a5a'; ctx.font = '700 10px -apple-system,system-ui,sans-serif';
+  ctx.fillText(`HINT ${S.hintView} OF 3  ·  ${voiceName(q.v)}  ·  PAUSED`, bx + 44, by + 16);
+  ctx.fillStyle = vio ? '#d8c4ff' : '#bfe9db'; ctx.font = 'italic 500 12px -apple-system,system-ui,sans-serif';
+  const sub = S.hintFresh === S.hintView ? q.t : billed ? 'Already paid for. Rereading is free.' : 'Reread it any time.';
+  ctx.fillText(sub.length > 70 ? sub.slice(0, 68) + '…' : sub, bx + 44, by + 33);
+  // close: 44 x 44
+  const close = { x: bx + bw - 46, y: by + 2, w: 44, h: 44 };
+  ctx.fillStyle = '#2a2f35'; ctx.beginPath(); ctx.arc(close.x + 22, close.y + 22, 15, 0, 7); ctx.fill();
+  ctx.fillStyle = '#eef2f5'; ctx.font = '700 15px -apple-system,system-ui'; ctx.textAlign = 'center'; ctx.fillText('✕', close.x + 22, close.y + 23);
+  // body
+  ctx.fillStyle = '#ffd98a'; ctx.font = '500 14px -apple-system,system-ui,sans-serif'; ctx.textAlign = 'left';
+  lines.forEach((l, i) => ctx.fillText(l, bx + pad, by + head + 9 + i * 19));
+  // step tabs (unlocked ones reopen for free) and the next-hint button
+  const fy = by + h - foot + 4, chips = [];
+  for (let k = 1; k <= 3; k++) {
+    const r = { x: bx + pad + (k - 1) * 52, y: fy, w: 46, h: 44, k }, open = k <= S.hintStep, cur = k === S.hintView;
+    ctx.fillStyle = cur ? '#5a4a22' : open ? '#2a2f35' : '#16191d'; roundRect(r.x, r.y, r.w, r.h, 10); ctx.fill();
+    if (cur) { ctx.strokeStyle = '#ffd98a'; ctx.lineWidth = 2; ctx.stroke(); }
+    ctx.fillStyle = open ? '#eef2f5' : '#59626b'; ctx.font = '700 15px -apple-system,system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(open ? String(k) : '🔒', r.x + r.w / 2, r.y + r.h / 2 + 1);
+    chips.push(r);
+  }
+  let next = null;
+  if (S.hintStep < 3) {
+    const label = billed ? `BUY HINT ${S.hintStep + 1}` : `NEXT HINT ${S.hintStep + 1}`, nw = Math.min(170, bw - pad * 2 - 160);
+    next = btnRect(bx + bw - pad - nw, fy, nw, 44, '#2f6f4c', label);
+  } else { ctx.fillStyle = '#7f8b95'; ctx.font = '600 11px -apple-system,system-ui'; ctx.textAlign = 'right'; ctx.fillText('tap outside to close', bx + bw - pad, fy + 22); }
+  ctx.restore();
+  UI.hintPanel = { box: { x: bx, y: by, w: bw, h }, close, chips, next };
+}
+function drawPanelBox(w, h) {
+  const x = CW / 2 - w / 2, y = CH / 2 - h / 2;
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, CW, CH);
+  ctx.fillStyle = 'rgba(22,26,31,0.96)'; roundRect(x, y, w, h, 16); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1; ctx.stroke();
+  return { x, y };
+}
+function drawCard() {
+  const R = ROOMS[S.room], M = MERIT[S.room] || {}, w = Math.min(500, CW - 40), t = performance.now() / 1000;
+  const h = S.cardKind === 'intro' ? 236 : 250, { x, y } = drawPanelBox(w, h);
+  const arc = arcOf(S.room);
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (S.cardKind === 'intro') {
+    ctx.fillStyle = '#7f8b95'; ctx.font = '700 11px -apple-system,system-ui';
+    ctx.fillText(`ARC ${arc + 1} · ${ARC_NAMES[arc]}  ·  ROOM ${S.room + 1}  ·  ${R.beat}`, CW / 2, y + 26);
+    ctx.fillStyle = '#f2f4f6'; ctx.font = '700 26px -apple-system,system-ui'; ctx.fillText(R.name, CW / 2, y + 56);
+    if (M.intro) {
+      const q = vparse(M.intro), vio = q.v === 'margin' || q.v === 'other';
+      drawEye(x + 40, y + 104, 15, q.v, t);
+      ctx.font = '600 14px -apple-system,system-ui'; ctx.textBaseline = 'middle';
+      richText(q.t, x + 66, y + 92, w - 96, 19, vio ? '#d8c4ff' : '#d8f5ea', 'left', 1e9, t, '#b48cff');
+      ctx.fillStyle = vio ? VIOLET : '#48e0b0'; ctx.font = '700 9px -apple-system,system-ui'; ctx.textAlign = 'center'; ctx.fillText(voiceName(q.v), x + 40, y + 128);
+    }
+    ctx.fillStyle = '#8f9aa3'; ctx.font = '500 12px -apple-system,system-ui'; ctx.textAlign = 'center';
+    if (R.tip) wrapText(R.tip, CW / 2, y + 166, w - 60, 16);
+    ctx.fillStyle = '#5fd39a'; ctx.font = '700 13px -apple-system,system-ui'; ctx.fillText('TAP TO BEGIN', CW / 2, y + h - 20);
+  } else {
+    const last = S.room === ROOMS.length - 1, onPar = S.shots <= R.par;
+    ctx.fillStyle = '#5fd39a'; ctx.font = '700 12px -apple-system,system-ui'; ctx.fillText('ROOM CLEARED', CW / 2, y + 26);
+    ctx.fillStyle = '#f2f4f6'; ctx.font = '700 24px -apple-system,system-ui'; ctx.fillText(R.name, CW / 2, y + 54);
+    ctx.fillStyle = '#c3ccd3'; ctx.font = '500 14px -apple-system,system-ui';
+    ctx.fillText(`${S.shots} portals · ${S.time.toFixed(1)}s · ${onPar ? 'on par ★' : 'par is ' + R.par}` + (S.hintsUsed ? ` · ${S.hintsUsed} hint${S.hintsUsed > 1 ? 's' : ''}${arcOf(S.room) === 1 ? ' billed' : ''}` : ''), CW / 2, y + 82);
+    const rq = vparse(onPar ? M.par : M.over), review = rq.t;
+    if (review) {
+      const vio = rq.v === 'margin' || rq.v === 'other';
+      ctx.fillStyle = vio ? VIOLET : '#48e0b0'; ctx.font = '700 9px -apple-system,system-ui'; ctx.fillText(rq.v === 'merit' && arcOf(S.room) >= 2 ? 'MERIT' : 'PERFORMANCE REVIEW', CW / 2, y + 106);
+      drawEye(x + 40, y + 136, 15, rq.v, t);
+      ctx.font = '600 14px -apple-system,system-ui';
+      richText(review, x + 66, y + 126, w - 96, 19, vio ? '#d8c4ff' : '#d8f5ea', 'left', Math.floor(S.cardT * 45), t, '#b48cff');
+    }
+    if (M.after && S.cardT > review.length / 45 + 0.8) { // the other voice slips in
+      ctx.font = 'italic 600 13px -apple-system,system-ui';
+      richText(M.after.replace(/^≈\s*/, ''), CW / 2, y + 186, w - 60, 17, '#b48cff', 'center', Math.floor((S.cardT - review.length / 45 - 0.8) * 30), t, '#b48cff');
+    }
+    ctx.fillStyle = '#5fd39a'; ctx.font = '700 13px -apple-system,system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(last ? (ROOMS.length >= TOTAL_ROOMS ? 'TAP TO CONTINUE' : 'MORE ROOMS COMING · TAP FOR ROOM SELECT') : 'TAP FOR NEXT ROOM', CW / 2, y + h - 20);
+  }
+  ctx.restore();
+}
+function wrapText(s, cx, y, maxW, lh) {
+  const words = s.split(' '); let line = '', yy = y;
+  for (const wd of words) { const tst = line ? line + ' ' + wd : wd; if (ctx.measureText(tst).width > maxW && line) { ctx.fillText(line, cx, yy); line = wd; yy += lh; } else line = tst; }
+  if (line) ctx.fillText(line, cx, yy);
+}
+let menuRects = [], titleBtns = {}, pauseBtns = [];
+function firstUncleared() { let i = 0; while (i < ROOMS.length - 1 && S.best[i] !== undefined) i++; return i; }
+function btnRect(x, y, w, h, fill, label, sub) {
+  ctx.fillStyle = fill; roundRect(x, y, w, h, 12); ctx.fill();
+  ctx.fillStyle = '#f2f4f6'; ctx.font = '700 15px -apple-system,system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(label, x + w / 2, y + h / 2 - (sub ? 8 : 0));
+  if (sub) { ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.font = '600 11px -apple-system,system-ui'; ctx.fillText(sub, x + w / 2, y + h / 2 + 11); }
+  return { x, y, w, h };
+}
+function inRect(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
+// Title screen: pick any room, or continue where you left off.
+function drawTitle(t) {
+  ctx.fillStyle = 'rgba(7,9,12,0.86)'; ctx.fillRect(0, 0, CW, CH);
+  // two drifting portals for atmosphere
+  ctx.save();
+  for (const [px, col] of [[0.055, BLUE], [0.945, ORANGE]]) {
+    const cx = CW * px, cy = CH * 0.5 + Math.sin(t * 1.3 + px * 9) * 6;
+    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, CH * 0.45); g.addColorStop(0, col === BLUE ? 'rgba(58,160,255,0.22)' : 'rgba(255,138,30,0.22)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(cx - CH * 0.45, cy - CH * 0.45, CH * 0.9, CH * 0.9);
+    ctx.shadowColor = col; ctx.shadowBlur = 20; ctx.strokeStyle = col; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.ellipse(cx, cy, CH * 0.035, CH * 0.17, 0, 0, 7); ctx.stroke();
+  }
+  ctx.restore();
+  const L = SAL + 24, R = CW - SAR - 24, W = R - L;
+  const gridW = Math.min(W - CW * 0.14, 620), gx = (CW - gridW) / 2;
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#f2f4f6'; ctx.font = '800 30px -apple-system,system-ui'; ctx.fillText('MOMENTUM LABS', CW / 2, 36);
+  ctx.fillStyle = '#7f8b95'; ctx.font = '600 12px -apple-system,system-ui';
+  const cleared = Object.keys(S.best).length, stars = ROOMS.filter((R2, i) => S.best[i] !== undefined && S.best[i] <= R2.par).length;
+  ctx.fillText(`${cleared} of ${TOTAL_ROOMS} rooms cleared · ${stars} ★  ·  onboarding provided by MERIT, Human Resources`, CW / 2, 62);
+  const ci = firstUncleared();
+  titleBtns.cont = btnRect(CW / 2 - 110, 78, 220, 46, '#2f6f4c', cleared ? 'CONTINUE' : 'START', `Room ${ci + 1} · ${ROOMS[ci].name}`);
+  titleBtns.voice = btnRect(CW < 640 ? CW / 2 - 64 : CW / 2 + 124, CW < 640 ? 130 : 84, 128, 34, S.tts ? '#3a5a8a' : '#2a2f35', S.tts ? 'VOICE: SPEAK' : 'VOICE: BLIPS', 'tap to switch');
+  // room grid, grouped into the three arcs
+  menuRects = []; const perRow = 9, gap = 6, bw = (gridW - (perRow - 1) * gap) / perRow;
+  const top = CW < 640 ? 176 : 134, rowH = (CH - top - 26) / 3, bh = Math.min(64, rowH - 20);
+  for (let a = 0; a < 3; a++) {
+    const ry = top + a * rowH;
+    ctx.textAlign = 'left'; ctx.fillStyle = '#9aa5ae'; ctx.font = '800 10px -apple-system,system-ui';
+    ctx.fillText(`ARC ${a + 1} · ${ARC_NAMES[a]}`, gx, ry + 6);
+    const arcLen = (ARC_STARTS[a + 1] ?? TOTAL_ROOMS) - ARC_STARTS[a];
+    for (let k = 0; k < arcLen; k++) {
+      const i = ARC_STARTS[a] + k, bx = gx + k * (bw + gap), by = ry + 14, built = i < ROOMS.length;
+      if (!built) { ctx.fillStyle = '#16191d'; roundRect(bx, by, bw, bh, 8); ctx.fill(); ctx.fillStyle = '#3c434a'; ctx.textAlign = 'center'; ctx.font = '800 13px -apple-system,system-ui'; ctx.fillText(String(i + 1), bx + bw / 2, by + bh / 2 - 6); ctx.font = '700 8px -apple-system,system-ui'; ctx.fillText('SOON', bx + bw / 2, by + bh / 2 + 10); continue; }
+      const R2 = ROOMS[i], done = S.best[i] !== undefined, star = done && S.best[i] <= R2.par;
+      ctx.fillStyle = done ? '#22382d' : '#22272d'; roundRect(bx, by, bw, bh, 8); ctx.fill();
+      if (i === ci) { ctx.strokeStyle = '#5fd39a'; ctx.lineWidth = 2; ctx.stroke(); }
+      ctx.textAlign = 'left'; ctx.fillStyle = '#f2f4f6'; ctx.font = '800 13px -apple-system,system-ui'; ctx.fillText(String(i + 1), bx + 6, by + 11);
+      ctx.textAlign = 'right'; ctx.font = '700 10px -apple-system,system-ui'; ctx.fillStyle = star ? '#ffd35a' : '#8fd4a8';
+      ctx.fillText(star ? '★' : done ? '✓' : '', bx + bw - 5, by + 11);
+      ctx.textAlign = 'center'; ctx.fillStyle = '#c9d0d6'; ctx.font = '600 9px -apple-system,system-ui';
+      wrapText(R2.name, bx + bw / 2, by + bh * 0.52, bw - 6, 10);
+      menuRects.push({ x: bx, y: by, w: bw, h: bh, i });
+    }
+  }
+  ctx.fillStyle = '#59626b'; ctx.font = '600 11px -apple-system,system-ui'; ctx.textAlign = 'center';
+  ctx.fillText('tap a room to play it', CW / 2, CH - 14);
+  ctx.restore();
+}
+// In-game pause: resume, restart, or leave to the title screen.
+function drawPause() {
+  const w = Math.min(460, CW - 40), h = 226, { x, y } = drawPanelBox(w, h);
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#7f8b95'; ctx.font = '700 12px -apple-system,system-ui'; ctx.fillText('PAUSED', CW / 2, y + 26);
+  ctx.fillStyle = '#f2f4f6'; ctx.font = '700 20px -apple-system,system-ui'; ctx.fillText(`Room ${S.room + 1} · ${ROOMS[S.room].name}`, CW / 2, y + 54);
+  const bw = (w - 40 - 20) / 3, by = y + 84;
+  pauseBtns = [
+    { r: btnRect(x + 20, by, bw, 56, '#2f6f4c', 'RESUME'), a: 'resume' },
+    { r: btnRect(x + 30 + bw, by, bw, 56, '#2a2f35', 'RESTART', 'this room'), a: 'restart' },
+    { r: btnRect(x + 40 + bw * 2, by, bw, 56, '#3a2f2a', 'EXIT', 'to room select'), a: 'exit' },
+    { r: btnRect(x + 20, by + 66, w - 40, 44, S.tts ? '#3a5a8a' : '#2a2f35', S.tts ? 'VOICE: SPEAK' : 'VOICE: BLIPS', 'tap to switch between talk sounds and a spoken voice'), a: 'voice' },
+  ];
+  ctx.restore();
+}
+function goTitle() { S.mode = 'title'; S.showHint = false; S.hintRoom = -1; input.move = 0; joy.id = null; }
+
+// ---------- Input ----------
+const joy = { id: null, ox: 0, oy: 0, dx: 0, dy: 0, armed: true };
+function hitBtn(b, x, y) { return b && Math.hypot(x - b.x, y - b.y) <= b.r + 8; }
+function btnAt(x, y) {   // the closest button whose touch area holds the point, so a near miss never picks the neighbour
+  let best = null, bd = 1e9;
+  for (const b of [UI.restart, UI.menu, UI.hint, UI.map, ROOMS[S.room].onlyBlue ? null : UI.swap, UI.grab]) if (b) { const d = Math.hypot(x - b.x, y - b.y); if (d <= b.r + 8 && d < bd) { bd = d; best = b; } }
+  return best;
+}
+function screenToWorld(x, y) { const V = getView(); return [(x - V.ox) / V.sc + V.camX, (y - V.oy) / V.sc]; }
+function handleTap(x, y, color) {
+  if (S.mode === 'repair') { skipRepair(); return; }
+  if (S.mode === 'ending') { if (S.endT > ENDING.length * 4.2 + 2) goTitle(); else S.endT = Math.max(S.endT, Math.ceil(S.endT / 4.2) * 4.2 + 0.01); return; }
+  if (S.mode === 'title') {
+    let i = -1;
+    if (inRect(titleBtns.voice, x, y)) { setTTS(!S.tts); return; }
+    if (inRect(titleBtns.cont, x, y)) i = firstUncleared();
+    const r = menuRects.find(r => inRect(r, x, y)); if (r) i = r.i;
+    if (i >= 0) { loadRoom(i); S.mode = 'card'; S.cardKind = 'intro'; sfx('grab'); }
+    return;
+  }
+  if (S.mode === 'pause') {
+    const b = pauseBtns.find(b => inRect(b.r, x, y));
+    if (b && b.a === 'voice') { setTTS(!S.tts); return; }
+    if (!b || b.a === 'resume') S.mode = 'play';
+    else if (b.a === 'restart') { loadRoom(S.room); S.mode = 'play'; }
+    else goTitle();
+    return;
+  }
+  if (S.mode === 'play' && S.showHint) { hintTap(x, y); return; }
+  const b = btnAt(x, y);
+  if (b && b === UI.restart) { loadRoom(S.room); S.mode = 'play'; return; }
+  if (b && b === UI.map && S.mode === 'play') { S.overview = !S.overview; sfx('grab'); return; }
+  if (b && b === UI.menu) { S.mode = 'pause'; input.move = 0; return; }
+  if (b && b === UI.hint) { if (S.mode === 'card' && S.cardKind === 'win') return; if (S.mode === 'card') S.mode = 'play'; nextHint(); return; }
+  if (S.mode === 'card') {
+    if (S.cardKind === 'win') {
+      if (S.room < ROOMS.length - 1) { loadRoom(S.room + 1); S.cardKind = 'intro'; }
+      else if (ROOMS.length >= TOTAL_ROOMS) { S.mode = 'ending'; S.endT = 0; S.endSpoken = -1; sfx('win'); }
+      else goTitle();
+    } else S.mode = 'play';
+    return;
+  }
+  if (!ROOMS[S.room].onlyBlue && b && b === UI.swap) { S.color = 1 - S.color; sfx('grab'); return; }
+  if (b && b === UI.grab) { grab(); return; }
+  if (x < SAL + GUTL || x > CW - SAR - GUT) return; // rails never shoot
+  const [wx, wy] = screenToWorld(x, y);
+  firePortal(color === undefined ? S.color : color, wx, wy);
+}
+cv.addEventListener('touchstart', e => {
+  e.preventDefault(); audio();
+  for (const t of e.changedTouches) {
+    const x = t.clientX, y = t.clientY;
+    const inStick = S.mode === 'play' && !S.showHint && x < SAL + GUTL; // whole left rail is the stick zone
+    if (inStick && joy.id === null) { joy.id = t.identifier; joy.ox = x; joy.oy = y; joy.dx = 0; joy.dy = 0; joy.armed = true; continue; }
+    handleTap(x, y);
+  }
+}, { passive: false });
+cv.addEventListener('touchmove', e => {
+  e.preventDefault();
+  for (const t of e.changedTouches) if (t.identifier === joy.id) {
+    joy.dx = t.clientX - joy.ox; joy.dy = t.clientY - joy.oy;
+    input.move = Math.abs(joy.dx) < 10 ? 0 : clamp(joy.dx / 34, -1, 1);
+    if (joy.dy < -32 && joy.armed) { input.jump = true; joy.armed = false; }
+    if (joy.dy > -16) joy.armed = true;
+  }
+}, { passive: false });
+const endTouch = e => { e.preventDefault(); for (const t of e.changedTouches) if (t.identifier === joy.id) { joy.id = null; input.move = 0; } };
+cv.addEventListener('touchend', endTouch, { passive: false }); cv.addEventListener('touchcancel', endTouch, { passive: false });
+// desktop
+// Left click behaves exactly like a tap (fires the next color, which alternates). Right click fires the other color.
+cv.addEventListener('mousedown', e => { audio(); handleTap(e.clientX, e.clientY, e.button === 2 && S.mode === 'play' && !S.showHint && !hitAnyBtn(e.clientX, e.clientY) ? 1 - S.color : undefined); });
+cv.addEventListener('contextmenu', e => e.preventDefault());
+function hitAnyBtn(x, y) { return [UI.swap, UI.grab, UI.restart, UI.menu, UI.hint, UI.map].some(b => b && hitBtn(b, x, y)); }
+const keys = {};
+window.addEventListener('keydown', e => {
+  audio(); keys[e.code] = true;
+  if (S.mode === 'repair' && !e.repeat) { skipRepair(); return; }
+  if (S.mode === 'play' && e.code === 'KeyH' && !e.repeat) { nextHint(); return; }
+  if (S.mode === 'play' && S.showHint) { if (['Escape', 'Enter', 'Space'].includes(e.code)) closeHint(); return; }
+  if (['Space', 'ArrowUp', 'KeyW'].includes(e.code) && !e.repeat) { if (S.mode === 'card') handleTap(CW / 2, CH / 2); else input.jump = true; }
+  if (e.code === 'KeyE' && !e.repeat) grab();
+  if (e.code === 'KeyQ') S.color = 1 - S.color;
+  if (e.code === 'KeyV') setTTS(!S.tts);
+  if (e.code === 'KeyM' && S.mode === 'play' && COLS > VIEW_COLS) S.overview = !S.overview;
+  if (e.code === 'KeyR' && S.mode !== 'title') { loadRoom(S.room); S.mode = 'play'; }
+  if (e.code === 'Escape') { if (S.mode === 'play' || S.mode === 'card') S.mode = 'pause'; else if (S.mode === 'pause') S.mode = 'play'; }
+  if ((e.code === 'Enter' || e.code === 'Space') && S.mode === 'title') { loadRoom(firstUncleared()); S.mode = 'card'; S.cardKind = 'intro'; return; }
+  if (e.code === 'Enter' && S.mode === 'card') handleTap(CW / 2, CH / 2);
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+function keyMove() {
+  if (joy.id !== null || TEST.active) return;
+  input.move = (keys.ArrowRight || keys.KeyD ? 1 : 0) - (keys.ArrowLeft || keys.KeyA ? 1 : 0);
+}
+
+// ---------- Loop ----------
+let last = performance.now(), acc = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!TEST.active) { keyMove(); acc += dt; while (acc >= DT) { update(DT); acc -= DT; } }
+  render(now);
+  requestAnimationFrame(frame);
+}
+
+// ---------- Test hooks (used by automated room checks) ----------
+const TEST = {
+  active: false,
+  sim(sec, move = 0, jumpAtStart = false) { input.move = move; if (jumpAtStart) input.jump = true; const n = Math.round(sec / DT); for (let i = 0; i < n; i++) { update(DT); if (S.mode !== 'play') break; } input.move = 0; return this.state(); },
+  shoot(color, wx, wy) { return firePortal(color, wx, wy); },
+  ray(wx, wy) { const p = S.player, ox = p.x + p.facing * 0.2, oy = p.y - 0.15; return raycast(ox, oy, wx - ox, wy - oy); },
+  plan(wx, wy, color = 0) { const p = S.player, f = wx - p.x > 0.05 ? 1 : wx - p.x < -0.05 ? -1 : p.facing, ox = p.x + f * 0.2, oy = p.y - 0.15; return planShot(ox, oy, wx, wy, color); },
+  grab() { grab(); return this.state(); },
+  state() { const p = S.player; return { mode: S.mode, card: S.cardKind, room: S.room, x: +p.x.toFixed(2), y: +p.y.toFixed(2), vx: +p.vx.toFixed(2), vy: +p.vy.toFixed(2), ground: p.onGround, carry: !!p.carry, doors: S.doorsOpen, deaths: S.deaths || 0, say: S.say && S.say.text, sayVoice: S.say && S.say.voice, toast: S.toast && S.toast.text, turrets: S.turrets.map(q => ({ x: +q.x.toFixed(2), y: +q.y.toFixed(2), tipped: q.tipped, dead: q.dead })), drones: (S.drones || []).map(d => ({ x: +d.x.toFixed(2), y: +d.y.toFixed(2), st: d.state, dead: d.dead })), lit: [...S.lit], beams: S.beams.length, bridges: S.bridges.map(r => [+r.x0.toFixed(2), +r.x1.toFixed(2), +r.y0.toFixed(2)]), portals: S.portals.map(q => q && { cx: q.cx, cy: q.cy, nx: q.nx, ny: q.ny }), crates: S.crates.map(c => ({ x: +c.x.toFixed(2), y: +c.y.toFixed(2) })) }; },
+  load(i) { loadRoom(i); S.mode = 'play'; return this.state(); },
+};
+window.TEST = TEST;
+
+resize(); loadRoom(firstUncleared()); S.mode = 'title';
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
