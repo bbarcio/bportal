@@ -2,7 +2,7 @@
 
 A 2D portal-style puzzle game for iPhone and iPad, in one self-contained HTML file (`index.html`). There are 25 test rooms in three arcs. MERIT, the lab's onboarding AI, has been pushed aside by MARGIN, a rogue AI CFO, and your job is to carry MERIT back to the mainframe.
 
-Current version: 0.12.1 (shown in the bottom-right corner of the title screen).
+Current version: 0.12.2 (shown in the bottom-right corner of the title screen).
 
 ## Play
 
@@ -22,5 +22,6 @@ The page goes live a minute or two later. Every push to `main` updates it. The e
 
 ## Versions
 
+- **0.12.2:** the spoken voice (VOICE: SPEAK) now starts on iPhone and iPad. Speech is switched on from inside a tap, the way Safari requires, and lines no longer get lost when one cuts off another.
 - **0.12.1:** version number shown on the title screen. No gameplay changes.
 - **0.12.0:** MERIT's final room restyled as her mainframe home.

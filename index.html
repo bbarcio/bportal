@@ -636,16 +636,53 @@ function blip(voice) {
 function blipsFor(prev, now, text, voice) {          // one blip every other letter as text types out
   for (let i = prev; i < now && i < text.length; i++) if (/[A-Za-z0-9]/.test(text[i]) && i % 2 === 0) { blip(voice); break; }
 }
-function speak(text, voice) {
-  if (!S.tts || !window.speechSynthesis) return;
+// Spoken voice. iPhone/iPad Safari only lets a page talk once speech has been started inside a real tap
+// (touchend, not touchstart), drops an utterance spoken right after cancel(), and can leave the queue paused.
+// So: unlockSpeech() runs on every tap until iOS confirms speech started, cancel-then-speak waits a moment,
+// and each utterance is held until it ends so it can't be dropped early.
+let speechReady = false, speechGreet = false, speechTimer = 0, speechVoice = null, speechHeld = [];
+function pickVoice() {
   try {
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text.replace(/\[\[|\]\]/g, '').replace(/^≈\s*/, ''));
-    if (voice === 'merit') { u.pitch = 1.35; u.rate = 1.05; } else if (voice === 'mask') { u.pitch = 0.95; u.rate = 0.95; } else if (voice === 'margin') { u.pitch = 0.6; u.rate = 0.9; } else { u.pitch = 0.35; u.rate = 0.8; }
-    u.volume = 0.9; speechSynthesis.speak(u);
+    const vs = speechSynthesis.getVoices() || [];
+    speechVoice = vs.find(v => /^en[-_]US/i.test(v.lang) && v.localService) || vs.find(v => /^en[-_]US/i.test(v.lang)) || vs.find(v => /^en/i.test(v.lang)) || null;
   } catch (e) {}
 }
-function setTTS(on) { S.tts = on; save(); if (on) speak("Voice on.", 'merit'); else try { speechSynthesis.cancel(); } catch (e) {} }
+if (window.speechSynthesis) { pickVoice(); try { speechSynthesis.addEventListener('voiceschanged', pickVoice); } catch (e) {} }
+function utter(text, voice) {
+  const u = new SpeechSynthesisUtterance(text);
+  if (!speechVoice) pickVoice();
+  if (speechVoice) u.voice = speechVoice;
+  u.lang = speechVoice ? speechVoice.lang : 'en-US';
+  if (voice === 'merit') { u.pitch = 1.35; u.rate = 1.05; } else if (voice === 'mask') { u.pitch = 0.95; u.rate = 0.95; } else if (voice === 'margin') { u.pitch = 0.6; u.rate = 0.9; } else { u.pitch = 0.5; u.rate = 0.8; }
+  u.volume = 0.9; u.onstart = () => { speechReady = true; speechGreet = false; };
+  speechHeld.push(u); if (speechHeld.length > 4) speechHeld.shift();
+  return u;
+}
+// Called from inside every tap/click/key handler. Speaks the first line straight from the gesture.
+function unlockSpeech() {
+  if (!S.tts || speechReady || !window.speechSynthesis) return;
+  try {
+    if (speechSynthesis.speaking || speechSynthesis.pending) return;   // an earlier tap's line is already on its way
+    const u = speechGreet ? utter("Voice on.", 'merit') : utter(' ', 'merit');
+    if (!speechGreet) u.volume = 0.01;
+    speechSynthesis.resume(); speechSynthesis.speak(u);
+  } catch (e) {}
+}
+function speak(text, voice) {
+  if (!S.tts || !window.speechSynthesis) return;
+  const line = text.replace(/\[\[|\]\]/g, '').replace(/^≈\s*/, '');
+  try {
+    clearTimeout(speechTimer);
+    const go = () => { try { speechSynthesis.resume(); speechSynthesis.speak(utter(line, voice)); } catch (e) {} };
+    if (speechSynthesis.speaking || speechSynthesis.pending) { speechSynthesis.cancel(); speechTimer = setTimeout(go, 90); }
+    else go();
+  } catch (e) {}
+}
+function setTTS(on) {
+  S.tts = on; save();
+  if (on) { speechReady = false; speechGreet = true; unlockSpeech(); }   // the tap's own touchend retries if iOS ignored this one
+  else try { clearTimeout(speechTimer); speechSynthesis.cancel(); } catch (e) {}
+}
 function say(text) {
   const q = vparse(text);
   (S.sayQ = S.sayQ || []).push({ text: q.t, voice: q.v, t: 0 });
@@ -2634,7 +2671,7 @@ function btnRect(x, y, w, h, fill, label, sub) {
 }
 function inRect(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 // Title screen: pick any room, or continue where you left off.
-const GAME_VERSION = '0.12.1';   // shown on the title screen; bump on every release
+const GAME_VERSION = '0.12.2';   // shown on the title screen; bump on every release
 function drawTitle(t) {
   ctx.fillStyle = 'rgba(7,9,12,0.86)'; ctx.fillRect(0, 0, CW, CH);
   // two drifting portals for atmosphere
@@ -2768,16 +2805,16 @@ cv.addEventListener('touchmove', e => {
     if (joy.dy > -16) joy.armed = true;
   }
 }, { passive: false });
-const endTouch = e => { e.preventDefault(); for (const t of e.changedTouches) if (t.identifier === joy.id) { joy.id = null; input.move = 0; } };
+const endTouch = e => { e.preventDefault(); if (e.type === 'touchend') unlockSpeech(); for (const t of e.changedTouches) if (t.identifier === joy.id) { joy.id = null; input.move = 0; } };
 cv.addEventListener('touchend', endTouch, { passive: false }); cv.addEventListener('touchcancel', endTouch, { passive: false });
 // desktop
 // Left click behaves exactly like a tap (fires the next color, which alternates). Right click fires the other color.
-cv.addEventListener('mousedown', e => { audio(); handleTap(e.clientX, e.clientY, e.button === 2 && S.mode === 'play' && !S.showHint && !hitAnyBtn(e.clientX, e.clientY) ? 1 - S.color : undefined); });
+cv.addEventListener('mousedown', e => { audio(); unlockSpeech(); handleTap(e.clientX, e.clientY, e.button === 2 && S.mode === 'play' && !S.showHint && !hitAnyBtn(e.clientX, e.clientY) ? 1 - S.color : undefined); });
 cv.addEventListener('contextmenu', e => e.preventDefault());
 function hitAnyBtn(x, y) { return [UI.swap, UI.grab, UI.restart, UI.menu, UI.hint, UI.map].some(b => b && hitBtn(b, x, y)); }
 const keys = {};
 window.addEventListener('keydown', e => {
-  audio(); keys[e.code] = true;
+  audio(); unlockSpeech(); keys[e.code] = true;
   if (S.mode === 'repair' && !e.repeat) { skipRepair(); return; }
   if (S.mode === 'play' && e.code === 'KeyH' && !e.repeat) { nextHint(); return; }
   if (S.mode === 'play' && S.showHint) { if (['Escape', 'Enter', 'Space'].includes(e.code)) closeHint(); return; }
