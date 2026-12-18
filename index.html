@@ -2634,6 +2634,7 @@ function btnRect(x, y, w, h, fill, label, sub) {
 }
 function inRect(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 // Title screen: pick any room, or continue where you left off.
+const GAME_VERSION = '0.12.1';   // shown on the title screen; bump on every release
 function drawTitle(t) {
   ctx.fillStyle = 'rgba(7,9,12,0.86)'; ctx.fillRect(0, 0, CW, CH);
   // two drifting portals for atmosphere
@@ -2680,6 +2681,8 @@ function drawTitle(t) {
   }
   ctx.fillStyle = '#59626b'; ctx.font = '600 11px -apple-system,system-ui'; ctx.textAlign = 'center';
   ctx.fillText('tap a room to play it', CW / 2, CH - 14);
+  ctx.textAlign = 'right'; ctx.fillStyle = '#4a535b'; ctx.font = '600 10px -apple-system,system-ui';
+  ctx.fillText('v' + GAME_VERSION, CW - SAR - 14, CH - 14);
   ctx.restore();
 }
 // In-game pause: resume, restart, or leave to the title screen.
