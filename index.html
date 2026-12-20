@@ -640,33 +640,63 @@ function blipsFor(prev, now, text, voice) {          // one blip every other let
 // (touchend, not touchstart), drops an utterance spoken right after cancel(), and can leave the queue paused.
 // So: unlockSpeech() runs on every tap until iOS confirms speech started, cancel-then-speak waits a moment,
 // and each utterance is held until it ends so it can't be dropped early.
-let speechReady = false, speechGreet = false, speechTimer = 0, speechVoice = null, speechHeld = [];
-function pickVoice() {
+let speechReady = false, speechGreet = false, speechTimer = 0, speechHeld = [], speechPending = null;
+// The device's own voices. Each character gets one: MERIT (also used while MARGIN wears her face) and MARGIN.
+// The player's picks are saved on this device; with no pick, or a pick this device lacks, a sensible default is used.
+const NOVELTY = /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Pipe Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox|Deranged|Hysterical)\b/i;
+const VOICE_PREF = { merit: ['Samantha', 'Ava', 'Allison', 'Karen', 'Moira', 'Tessa', 'Susan', 'Zoe', 'Nicky', 'Serena'],
+                     margin: ['Daniel', 'Arthur', 'Aaron', 'Tom', 'Alex', 'Oliver', 'Rishi', 'Evan', 'Nathan'] };
+let voiceList = [];
+function loadVoices() {
   try {
-    const vs = speechSynthesis.getVoices() || [];
-    speechVoice = vs.find(v => /^en[-_]US/i.test(v.lang) && v.localService) || vs.find(v => /^en[-_]US/i.test(v.lang)) || vs.find(v => /^en/i.test(v.lang)) || null;
+    const all = speechSynthesis.getVoices() || [], seen = new Set();
+    let en = all.filter(v => /^en/i.test(v.lang)); if (!en.length) en = all.slice();
+    voiceList = en.filter(v => { const k = v.name + '|' + v.lang; if (seen.has(k)) return false; seen.add(k); return true; })
+      .sort((p, q) => (NOVELTY.test(p.name) - NOVELTY.test(q.name)) || (/^en[-_]US/i.test(q.lang) - /^en[-_]US/i.test(p.lang)) || p.name.localeCompare(q.name));
   } catch (e) {}
 }
-if (window.speechSynthesis) { pickVoice(); try { speechSynthesis.addEventListener('voiceschanged', pickVoice); } catch (e) {} }
+if (window.speechSynthesis) { loadVoices(); try { speechSynthesis.addEventListener('voiceschanged', loadVoices); } catch (e) {} }
+function voiceKey(v) { return v ? (v.voiceURI || v.name) : ''; }
+function defaultVoice(who) {
+  for (const n of VOICE_PREF[who]) { const v = voiceList.find(v => v.name === n || v.name.startsWith(n + ' ')); if (v) return v; }
+  const plain = voiceList.filter(v => !NOVELTY.test(v.name));
+  if (who === 'margin') { const mk = voiceKey(chosenVoice('merit')); return plain.find(v => voiceKey(v) !== mk) || plain[0] || voiceList[0] || null; }
+  return plain[0] || voiceList[0] || null;
+}
+function chosenVoice(who) {
+  const k = S.voices && S.voices[who];
+  return (k && voiceList.find(v => voiceKey(v) === k)) || defaultVoice(who);
+}
+function whoSpeaks(voice) { return voice === 'merit' || voice === 'mask' ? 'merit' : 'margin'; }
 function utter(text, voice) {
   const u = new SpeechSynthesisUtterance(text);
-  if (!speechVoice) pickVoice();
-  if (speechVoice) u.voice = speechVoice;
-  u.lang = speechVoice ? speechVoice.lang : 'en-US';
-  if (voice === 'merit') { u.pitch = 1.35; u.rate = 1.05; } else if (voice === 'mask') { u.pitch = 0.95; u.rate = 0.95; } else if (voice === 'margin') { u.pitch = 0.6; u.rate = 0.9; } else { u.pitch = 0.5; u.rate = 0.8; }
+  if (!voiceList.length) loadVoices();
+  const v = chosenVoice(whoSpeaks(voice));
+  if (v) u.voice = v;
+  u.lang = v ? v.lang : 'en-US';
+  u.pitch = 1;                                                        // natural pitch for everyone
+  u.rate = voice === 'merit' ? 1.0 : voice === 'mask' ? 0.97 : voice === 'margin' ? 0.95 : 0.9;
   u.volume = 0.9; u.onstart = () => { speechReady = true; speechGreet = false; };
   speechHeld.push(u); if (speechHeld.length > 4) speechHeld.shift();
   return u;
 }
-// Called from inside every tap/click/key handler. Speaks the first line straight from the gesture.
+// Called from inside every tap/click/key handler. Until iOS has let speech start, it speaks the line a tap
+// asked for (a voice sample, "Voice on.") right from the gesture, or a near-silent blank to open the way.
 function unlockSpeech() {
   if (!S.tts || speechReady || !window.speechSynthesis) return;
   try {
     if (speechSynthesis.speaking || speechSynthesis.pending) return;   // an earlier tap's line is already on its way
-    const u = speechGreet ? utter("Voice on.", 'merit') : utter(' ', 'merit');
-    if (!speechGreet) u.volume = 0.01;
+    const p = speechPending || (speechGreet ? { text: 'Voice on.', voice: 'merit' } : null);
+    speechPending = null;
+    const u = p ? utter(p.text, p.voice) : utter(' ', 'merit');
+    if (!p) u.volume = 0.01;
     speechSynthesis.resume(); speechSynthesis.speak(u);
   } catch (e) {}
+}
+const VOICE_SAMPLE = { merit: "Hi! I'm MERIT. I'm so glad you're here.", margin: "MARGIN here. Your onboarding is over budget." };
+function previewVoice(who) {
+  const v = who === 'merit' ? 'merit' : 'margin';
+  if (speechReady) speak(VOICE_SAMPLE[who], v); else { speechPending = { text: VOICE_SAMPLE[who], voice: v }; unlockSpeech(); }
 }
 function speak(text, voice) {
   if (!S.tts || !window.speechSynthesis) return;
@@ -768,10 +798,10 @@ const S = {
   color: 0, shots: 0, time: 0, mode: 'card', cardKind: 'intro',
   fx: [], deathFlash: 0, showHint: false, hintStep: 0, hintView: 0, hintsUsed: 0, hintRoom: -1, stuckT: 0, roomDeaths: 0, unlocked: 1, best: {},
 };
-try { const sv = JSON.parse(localStorage.getItem('momentumlabs25') || '{}'); S.tts = !!sv.tts;
+try { const sv = JSON.parse(localStorage.getItem('momentumlabs25') || '{}'); S.tts = !!sv.tts; S.voices = sv.voices || {};
   S.best = sv.best || {}; } catch (e) {}
 S.unlocked = ROOMS.length; // prototype: every room open for testing
-function save() { try { localStorage.setItem('momentumlabs25', JSON.stringify({ unlocked: S.unlocked, best: S.best, tts: !!S.tts })); } catch (e) {} }
+function save() { try { localStorage.setItem('momentumlabs25', JSON.stringify({ unlocked: S.unlocked, best: S.best, tts: !!S.tts, voices: S.voices || {} })); } catch (e) {} }
 
 const input = { move: 0, jump: false, jumpHeld: false };
 
@@ -1966,11 +1996,11 @@ function render(now) {
   const vg = ctx.createRadialGradient(CW / 2, CH / 2, Math.min(CW, CH) * 0.35, CW / 2, CH / 2, Math.max(CW, CH) * 0.75);
   vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.55)'); ctx.fillStyle = vg; ctx.fillRect(0, 0, CW, CH);
   if (S.deathFlash > 0) { ctx.fillStyle = `rgba(120,255,80,${S.deathFlash * 0.35})`; ctx.fillRect(0, 0, CW, CH); }
-  if (S.mode === 'title') { drawTitle(now / 1000); return; }
+  if (S.mode === 'title') { drawTitle(now / 1000); if (S.voicePanel) drawVoicePanel(); return; }
   if (S.mode === 'ending') { drawEnding(now / 1000); return; }
   drawHUD();
   if (S.mode === 'card') drawCard();
-  if (S.mode === 'pause') drawPause();
+  if (S.mode === 'pause') { drawPause(); if (S.voicePanel) drawVoicePanel(); }
 }
 const ENDING = [
   "◆ Channel restored. Every camera, every speaker, every door. It's me again. Really me.",
@@ -2669,9 +2699,66 @@ function btnRect(x, y, w, h, fill, label, sub) {
   if (sub) { ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.font = '600 11px -apple-system,system-ui'; ctx.fillText(sub, x + w / 2, y + h / 2 + 11); }
   return { x, y, w, h };
 }
+// VOICE panel: talk sound (blips or a spoken voice), and which of this device's voices MERIT and MARGIN use.
+let voiceBtns = {};
+function voiceLabel(v) { if (!v) return 'Device default'; const m = (v.lang || '').match(/[-_]([A-Za-z]{2})/); return v.name.replace(/\s*\(.*\)$/, '') + (m ? ' · ' + m[1].toUpperCase() : ''); }
+function drawVoicePanel() {
+  const w = Math.min(520, CW - 32), h = Math.min(272, CH - 20), { x, y } = drawPanelBox(w, h);
+  const pad = 16, gy = (h - 272) / 2;            // on short screens the rows close up a little
+  ctx.save(); ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left'; ctx.fillStyle = '#7f8b95'; ctx.font = '800 12px -apple-system,system-ui'; ctx.fillText('VOICE', x + pad, y + 24);
+  voiceBtns = { box: { x, y, w, h } };
+  voiceBtns.close = btnRect(x + w - 52, y + 6, 44, 38, '#2a2f35', '✕');
+  const sy = y + 50 + gy * 0.2, half = (w - pad * 2 - 8) / 2;
+  voiceBtns.blips = btnRect(x + pad, sy, half, 44, S.tts ? '#2a2f35' : '#2f6f4c', 'BLIPS', 'talk sounds');
+  voiceBtns.speak = btnRect(x + pad + half + 8, sy, half, 44, S.tts ? '#3a5a8a' : '#2a2f35', 'SPOKEN', 'device voice');
+  const on = S.tts && voiceList.length > 0;
+  for (const [k, who, name, ry] of [[0, 'merit', 'MERIT', sy + 58 + gy * 0.4], [1, 'margin', 'MARGIN', sy + 116 + gy * 0.6]]) {
+    const lx = x + pad, labW = 68, bh = 48, ab = 44, tw = 70;
+    ctx.globalAlpha = on ? 1 : 0.4;
+    ctx.textAlign = 'left'; ctx.fillStyle = who === 'merit' ? '#48e0b0' : VIOLET; ctx.font = '800 13px -apple-system,system-ui'; ctx.fillText(name, lx, ry + bh / 2);
+    const prev = btnRect(lx + labW, ry, ab, bh, '#2a2f35', '◀');
+    const nx = lx + labW + ab + 6, nw = w - pad * 2 - labW - ab * 2 - tw - 18;
+    ctx.fillStyle = '#16191d'; roundRect(nx, ry, nw, bh, 10); ctx.fill();
+    const v = chosenVoice(who), i = voiceList.indexOf(v);
+    ctx.textAlign = 'center'; ctx.fillStyle = '#f2f4f6'; ctx.font = '700 14px -apple-system,system-ui';
+    let lbl = voiceLabel(v); while (lbl.length > 4 && ctx.measureText(lbl).width > nw - 12) lbl = lbl.slice(0, -2) + '…';
+    ctx.fillText(lbl, nx + nw / 2, ry + bh / 2 - 7);
+    ctx.fillStyle = '#7f8b95'; ctx.font = '600 10px -apple-system,system-ui';
+    ctx.fillText(voiceList.length ? `${i + 1} of ${voiceList.length}` : 'no voices found', nx + nw / 2, ry + bh / 2 + 11);
+    const next = btnRect(nx + nw + 6, ry, ab, bh, '#2a2f35', '▶');
+    const test = btnRect(nx + nw + 12 + ab, ry, tw, bh, '#2f4f6f', 'HEAR');
+    voiceBtns[who] = { prev, next, test };
+    ctx.globalAlpha = 1;
+  }
+  const fy = y + h - 34;
+  ctx.textAlign = 'left'; ctx.fillStyle = '#7f8b95'; ctx.font = '600 11px -apple-system,system-ui';
+  ctx.fillText(S.tts ? (voiceList.length ? 'Voices come from this device. Your picks stay on it.' : 'This device has no voices to pick from.') : 'Choose SPOKEN to hear and pick voices.', x + pad, fy + 14);
+  voiceBtns.done = btnRect(x + w - pad - 96, fy - 4, 96, 36, '#2f6f4c', 'DONE');
+  ctx.restore();
+}
+function stepVoicePick(who, d) {
+  if (!voiceList.length) return;
+  const i = voiceList.indexOf(chosenVoice(who)), n = voiceList.length;
+  const v = voiceList[((i < 0 ? 0 : i) + d + n) % n];
+  (S.voices = S.voices || {})[who] = voiceKey(v); save(); previewVoice(who);
+}
+function voicePanelTap(x, y) {
+  const B = voiceBtns;
+  if (!inRect(B.box, x, y) || inRect(B.close, x, y) || inRect(B.done, x, y)) { S.voicePanel = false; return; }
+  if (inRect(B.blips, x, y)) { if (S.tts) setTTS(false); return; }
+  if (inRect(B.speak, x, y)) { if (!S.tts) setTTS(true); return; }
+  if (!S.tts || !voiceList.length) return;
+  for (const who of ['merit', 'margin']) {
+    const b = B[who]; if (!b) continue;
+    if (inRect(b.prev, x, y)) return stepVoicePick(who, -1);
+    if (inRect(b.next, x, y)) return stepVoicePick(who, 1);
+    if (inRect(b.test, x, y)) return previewVoice(who);
+  }
+}
 function inRect(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 // Title screen: pick any room, or continue where you left off.
-const GAME_VERSION = '0.12.2';   // shown on the title screen; bump on every release
+const GAME_VERSION = '0.12.3';   // shown on the title screen; bump on every release
 function drawTitle(t) {
   ctx.fillStyle = 'rgba(7,9,12,0.86)'; ctx.fillRect(0, 0, CW, CH);
   // two drifting portals for atmosphere
@@ -2693,7 +2780,7 @@ function drawTitle(t) {
   ctx.fillText(`${cleared} of ${TOTAL_ROOMS} rooms cleared · ${stars} ★  ·  onboarding provided by MERIT, Human Resources`, CW / 2, 62);
   const ci = firstUncleared();
   titleBtns.cont = btnRect(CW / 2 - 110, 78, 220, 46, '#2f6f4c', cleared ? 'CONTINUE' : 'START', `Room ${ci + 1} · ${ROOMS[ci].name}`);
-  titleBtns.voice = btnRect(CW < 640 ? CW / 2 - 64 : CW / 2 + 124, CW < 640 ? 130 : 84, 128, 34, S.tts ? '#3a5a8a' : '#2a2f35', S.tts ? 'VOICE: SPEAK' : 'VOICE: BLIPS', 'tap to switch');
+  titleBtns.voice = btnRect(CW < 640 ? CW / 2 - 72 : CW / 2 + 122, CW < 640 ? 130 : 84, 144, 34, S.tts ? '#3a5a8a' : '#2a2f35', S.tts ? 'VOICE: SPOKEN' : 'VOICE: BLIPS', 'tap to change');
   // room grid, grouped into the three arcs
   menuRects = []; const perRow = 9, gap = 6, bw = (gridW - (perRow - 1) * gap) / perRow;
   const top = CW < 640 ? 176 : 134, rowH = (CH - top - 26) / 3, bh = Math.min(64, rowH - 20);
@@ -2733,11 +2820,11 @@ function drawPause() {
     { r: btnRect(x + 20, by, bw, 56, '#2f6f4c', 'RESUME'), a: 'resume' },
     { r: btnRect(x + 30 + bw, by, bw, 56, '#2a2f35', 'RESTART', 'this room'), a: 'restart' },
     { r: btnRect(x + 40 + bw * 2, by, bw, 56, '#3a2f2a', 'EXIT', 'to room select'), a: 'exit' },
-    { r: btnRect(x + 20, by + 66, w - 40, 44, S.tts ? '#3a5a8a' : '#2a2f35', S.tts ? 'VOICE: SPEAK' : 'VOICE: BLIPS', 'tap to switch between talk sounds and a spoken voice'), a: 'voice' },
+    { r: btnRect(x + 20, by + 66, w - 40, 44, S.tts ? '#3a5a8a' : '#2a2f35', S.tts ? 'VOICE: SPOKEN' : 'VOICE: BLIPS', 'talk sounds, or pick spoken voices'), a: 'voice' },
   ];
   ctx.restore();
 }
-function goTitle() { S.mode = 'title'; S.showHint = false; S.hintRoom = -1; input.move = 0; joy.id = null; }
+function goTitle() { S.voicePanel = false; S.mode = 'title'; S.showHint = false; S.hintRoom = -1; input.move = 0; joy.id = null; }
 
 // ---------- Input ----------
 const joy = { id: null, ox: 0, oy: 0, dx: 0, dy: 0, armed: true };
@@ -2749,11 +2836,12 @@ function btnAt(x, y) {   // the closest button whose touch area holds the point,
 }
 function screenToWorld(x, y) { const V = getView(); return [(x - V.ox) / V.sc + V.camX, (y - V.oy) / V.sc]; }
 function handleTap(x, y, color) {
+  if (S.voicePanel) { if (S.mode === 'title' || S.mode === 'pause') { voicePanelTap(x, y); return; } S.voicePanel = false; }
   if (S.mode === 'repair') { skipRepair(); return; }
   if (S.mode === 'ending') { if (S.endT > ENDING.length * 4.2 + 2) goTitle(); else S.endT = Math.max(S.endT, Math.ceil(S.endT / 4.2) * 4.2 + 0.01); return; }
   if (S.mode === 'title') {
     let i = -1;
-    if (inRect(titleBtns.voice, x, y)) { setTTS(!S.tts); return; }
+    if (inRect(titleBtns.voice, x, y)) { S.voicePanel = true; loadVoices(); return; }
     if (inRect(titleBtns.cont, x, y)) i = firstUncleared();
     const r = menuRects.find(r => inRect(r, x, y)); if (r) i = r.i;
     if (i >= 0) { loadRoom(i); S.mode = 'card'; S.cardKind = 'intro'; sfx('grab'); }
@@ -2761,7 +2849,7 @@ function handleTap(x, y, color) {
   }
   if (S.mode === 'pause') {
     const b = pauseBtns.find(b => inRect(b.r, x, y));
-    if (b && b.a === 'voice') { setTTS(!S.tts); return; }
+    if (b && b.a === 'voice') { S.voicePanel = true; loadVoices(); return; }
     if (!b || b.a === 'resume') S.mode = 'play';
     else if (b.a === 'restart') { loadRoom(S.room); S.mode = 'play'; }
     else goTitle();
@@ -2809,12 +2897,13 @@ const endTouch = e => { e.preventDefault(); if (e.type === 'touchend') unlockSpe
 cv.addEventListener('touchend', endTouch, { passive: false }); cv.addEventListener('touchcancel', endTouch, { passive: false });
 // desktop
 // Left click behaves exactly like a tap (fires the next color, which alternates). Right click fires the other color.
-cv.addEventListener('mousedown', e => { audio(); unlockSpeech(); handleTap(e.clientX, e.clientY, e.button === 2 && S.mode === 'play' && !S.showHint && !hitAnyBtn(e.clientX, e.clientY) ? 1 - S.color : undefined); });
+cv.addEventListener('mousedown', e => { audio(); handleTap(e.clientX, e.clientY, e.button === 2 && S.mode === 'play' && !S.showHint && !hitAnyBtn(e.clientX, e.clientY) ? 1 - S.color : undefined); unlockSpeech(); });
 cv.addEventListener('contextmenu', e => e.preventDefault());
 function hitAnyBtn(x, y) { return [UI.swap, UI.grab, UI.restart, UI.menu, UI.hint, UI.map].some(b => b && hitBtn(b, x, y)); }
 const keys = {};
 window.addEventListener('keydown', e => {
   audio(); unlockSpeech(); keys[e.code] = true;
+  if (S.voicePanel && e.code === 'Escape') { S.voicePanel = false; return; }
   if (S.mode === 'repair' && !e.repeat) { skipRepair(); return; }
   if (S.mode === 'play' && e.code === 'KeyH' && !e.repeat) { nextHint(); return; }
   if (S.mode === 'play' && S.showHint) { if (['Escape', 'Enter', 'Space'].includes(e.code)) closeHint(); return; }

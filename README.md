@@ -2,13 +2,13 @@
 
 A 2D portal-style puzzle game for iPhone and iPad, in one self-contained HTML file (`index.html`). There are 25 test rooms in three arcs. MERIT, the lab's onboarding AI, has been pushed aside by MARGIN, a rogue AI CFO, and your job is to carry MERIT back to the mainframe.
 
-Current version: 0.12.2 (shown in the bottom-right corner of the title screen).
+Current version: 0.12.3 (shown in the bottom-right corner of the title screen).
 
 ## Play
 
 Once GitHub Pages is on, the game is at **https://bbarcio.github.io/bportal/**.
 
-Best played in landscape. On iPhone or iPad, open it in Safari and use **Share → Add to Home Screen** for a full-screen, app-like launch. Progress is saved in the browser's local storage.
+Best played in landscape. On iPhone or iPad, open it in Safari and use **Share → Add to Home Screen** for a full-screen, app-like launch. Progress and voice picks are saved in the browser's local storage.
 
 ## Publishing with GitHub Pages
 
@@ -22,6 +22,7 @@ The page goes live a minute or two later. Every push to `main` updates it. The e
 
 ## Versions
 
+- **0.12.3:** spoken voices use natural pitch, and a VOICE panel (title screen or pause menu) lets you pick a device voice for MERIT and one for MARGIN, with a HEAR button to try each. Picks are saved on the device. Blips stay the default.
 - **0.12.2:** the spoken voice (VOICE: SPEAK) now starts on iPhone and iPad. Speech is switched on from inside a tap, the way Safari requires, and lines no longer get lost when one cuts off another.
 - **0.12.1:** version number shown on the title screen. No gameplay changes.
 - **0.12.0:** MERIT's final room restyled as her mainframe home.
