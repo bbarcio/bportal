@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Momentum Labs">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#07080a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
 <title>Momentum Labs — prototype</title>
 <meta name="claude:search" content="A 2D portal puzzle game for phone and tablet, played sideways. You shoot two linked portals onto white panels to move yourself, crates and lasers through 25 test rooms in a dark corporate lab. An onboarding AI talks you through it and offers in-character hints. A side-view physics puzzler.">
 <style>
@@ -798,10 +804,10 @@ const S = {
   color: 0, shots: 0, time: 0, mode: 'card', cardKind: 'intro',
   fx: [], deathFlash: 0, showHint: false, hintStep: 0, hintView: 0, hintsUsed: 0, hintRoom: -1, stuckT: 0, roomDeaths: 0, unlocked: 1, best: {},
 };
-try { const sv = JSON.parse(localStorage.getItem('momentumlabs25') || '{}'); S.tts = !!sv.tts; S.voices = sv.voices || {};
+try { const sv = JSON.parse(localStorage.getItem('momentumlabs25') || '{}'); S.tts = !!sv.tts; S.voices = sv.voices || {}; S.tipDone = !!sv.tipDone;
   S.best = sv.best || {}; } catch (e) {}
 S.unlocked = ROOMS.length; // prototype: every room open for testing
-function save() { try { localStorage.setItem('momentumlabs25', JSON.stringify({ unlocked: S.unlocked, best: S.best, tts: !!S.tts, voices: S.voices || {} })); } catch (e) {} }
+function save() { try { localStorage.setItem('momentumlabs25', JSON.stringify({ unlocked: S.unlocked, best: S.best, tts: !!S.tts, voices: S.voices || {}, tipDone: !!S.tipDone })); } catch (e) {} }
 
 const input = { move: 0, jump: false, jumpHeld: false };
 
@@ -2685,6 +2691,61 @@ function drawCard() {
   }
   ctx.restore();
 }
+// Room tile labels: number on top, name below in the space left. One name size is picked for the whole grid
+// so the tiles match, and the two never overlap; a tile too short for both shows the number alone.
+const HYPH = { Downsizing: 'Down-|sizing', Interview: 'Inter-|view', Takeover: 'Take-|over', Corridor: 'Corri-|dor', Package: 'Pack-|age', Storage: 'Stor-|age', Infinite: 'Infi-|nite' };
+function tileLines(s, maxW, split) {
+  const lines = []; let line = '';
+  for (let wd of s.split(' ')) {
+    const tst = line ? line + ' ' + wd : wd;
+    if (ctx.measureText(tst).width <= maxW) { line = tst; continue; }
+    if (line) lines.push(line);
+    if (split && ctx.measureText(wd).width > maxW) {
+      const h = HYPH[wd] && HYPH[wd].split('|');
+      if (h && h.every(p => ctx.measureText(p).width <= maxW)) { lines.push(h[0]); wd = h[1]; }
+      else while (ctx.measureText(wd).width > maxW && wd.length > 5) {
+        let k = wd.length - 3; while (k > 2 && ctx.measureText(wd.slice(0, k) + '-').width > maxW) k--;   // keep 3+ letters on the next line
+        lines.push(wd.slice(0, k) + '-'); wd = wd.slice(k);
+      }
+    }
+    line = wd;
+  }
+  if (line) lines.push(line); return lines;
+}
+const TILE_F = '-apple-system,system-ui';
+function tileGeom(bh) { const small = bh < 44; return { pad: small ? 3 : 5, numFs: small ? 9 : 13, gap: 2, small }; }
+function nameFits(name, bw, bh, fs, split) {
+  const g = tileGeom(bh), maxW = bw - 6; ctx.font = `600 ${fs}px ${TILE_F}`;
+  const L = tileLines(name, maxW, split);
+  if (L.some(l => ctx.measureText(l).width > maxW)) return false;
+  return g.pad + g.numFs + g.gap + L.length * (g.small ? fs : fs + 1) + g.pad <= bh;
+}
+function pickTileFont(names, bw, bh) {          // -> { fs, split } shared by every tile, or null for numbers only
+  const start = Math.max(7, Math.min(11, Math.floor(bw / 6)));
+  const best = split => { for (let fs = start; fs >= 7; fs--) if (names.every(n => nameFits(n, bw, bh, fs, split))) return fs; return 0; };
+  const whole = best(false), cut = best(true);
+  if (!whole && !cut) return null;
+  return cut > whole + 1 ? { fs: cut, split: true } : { fs: whole || cut, split: !whole };
+}
+function drawTileText(i, name, bx, by, bw, bh, mark, markCol, font) {
+  const g = tileGeom(bh), maxW = bw - 6;
+  ctx.save(); ctx.textBaseline = 'middle';
+  if (font && nameFits(name, bw, bh, font.fs, font.split)) {
+    const fs = font.fs, lh = g.small ? fs : fs + 1;
+    ctx.font = `600 ${fs}px ${TILE_F}`; const lines = tileLines(name, maxW, font.split);
+    const ny = by + g.pad + g.numFs / 2;
+    ctx.textAlign = 'left'; ctx.fillStyle = '#f2f4f6'; ctx.font = `800 ${g.numFs}px ${TILE_F}`; ctx.fillText(String(i + 1), bx + 5, ny);
+    if (mark) { ctx.textAlign = 'right'; ctx.fillStyle = markCol; ctx.font = `700 ${g.numFs - 2}px ${TILE_F}`; ctx.fillText(mark, bx + bw - 5, ny); }
+    const top = by + g.pad + g.numFs + g.gap, bot = by + bh - g.pad, y0 = (top + bot) / 2 - (lines.length - 1) * lh / 2;
+    ctx.textAlign = 'center'; ctx.fillStyle = '#c9d0d6'; ctx.font = `600 ${fs}px ${TILE_F}`;
+    lines.forEach((ln, k) => ctx.fillText(ln, bx + bw / 2, y0 + k * lh));
+  } else {                                                 // too short for a name: the number alone, centred
+    const nf = Math.max(9, Math.min(14, bh - 6));
+    ctx.textAlign = 'center'; ctx.fillStyle = '#f2f4f6'; ctx.font = `800 ${nf}px ${TILE_F}`; ctx.fillText(String(i + 1), bx + bw / 2, by + bh / 2);
+    if (mark && bw >= 30) { ctx.textAlign = 'right'; ctx.fillStyle = markCol; ctx.font = `700 8px ${TILE_F}`; ctx.fillText(mark, bx + bw - 3, by + 6); }
+  }
+  ctx.restore();
+}
 function wrapText(s, cx, y, maxW, lh) {
   const words = s.split(' '); let line = '', yy = y;
   for (const wd of words) { const tst = line ? line + ' ' + wd : wd; if (ctx.measureText(tst).width > maxW && line) { ctx.fillText(line, cx, yy); line = wd; yy += lh; } else line = tst; }
@@ -2758,7 +2819,7 @@ function voicePanelTap(x, y) {
 }
 function inRect(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 // Title screen: pick any room, or continue where you left off.
-const GAME_VERSION = '0.12.3';   // shown on the title screen; bump on every release
+const GAME_VERSION = '0.12.4';   // shown on the title screen; bump on every release
 function drawTitle(t) {
   ctx.fillStyle = 'rgba(7,9,12,0.86)'; ctx.fillRect(0, 0, CW, CH);
   // two drifting portals for atmosphere
@@ -2772,7 +2833,7 @@ function drawTitle(t) {
   }
   ctx.restore();
   const L = SAL + 24, R = CW - SAR - 24, W = R - L;
-  const gridW = Math.min(W - CW * 0.14, 620), gx = (CW - gridW) / 2;
+  const gridW = Math.min(W - CW * 0.08, 620), gx = (CW - gridW) / 2;
   ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillStyle = '#f2f4f6'; ctx.font = '800 30px -apple-system,system-ui'; ctx.fillText('MOMENTUM LABS', CW / 2, 36);
   ctx.fillStyle = '#7f8b95'; ctx.font = '600 12px -apple-system,system-ui';
@@ -2783,7 +2844,8 @@ function drawTitle(t) {
   titleBtns.voice = btnRect(CW < 640 ? CW / 2 - 72 : CW / 2 + 122, CW < 640 ? 130 : 84, 144, 34, S.tts ? '#3a5a8a' : '#2a2f35', S.tts ? 'VOICE: SPOKEN' : 'VOICE: BLIPS', 'tap to change');
   // room grid, grouped into the three arcs
   menuRects = []; const perRow = 9, gap = 6, bw = (gridW - (perRow - 1) * gap) / perRow;
-  const top = CW < 640 ? 176 : 134, rowH = (CH - top - 26) / 3, bh = Math.min(64, rowH - 20);
+  const top = CW < 640 ? 176 : 134, rowH = (CH - top - 26) / 3, bh = Math.min(64, rowH - 16);
+  const tileFont = pickTileFont(ROOMS.map(R2 => R2.name), bw, bh);
   for (let a = 0; a < 3; a++) {
     const ry = top + a * rowH;
     ctx.textAlign = 'left'; ctx.fillStyle = '#9aa5ae'; ctx.font = '800 10px -apple-system,system-ui';
@@ -2795,16 +2857,23 @@ function drawTitle(t) {
       const R2 = ROOMS[i], done = S.best[i] !== undefined, star = done && S.best[i] <= R2.par;
       ctx.fillStyle = done ? '#22382d' : '#22272d'; roundRect(bx, by, bw, bh, 8); ctx.fill();
       if (i === ci) { ctx.strokeStyle = '#5fd39a'; ctx.lineWidth = 2; ctx.stroke(); }
-      ctx.textAlign = 'left'; ctx.fillStyle = '#f2f4f6'; ctx.font = '800 13px -apple-system,system-ui'; ctx.fillText(String(i + 1), bx + 6, by + 11);
-      ctx.textAlign = 'right'; ctx.font = '700 10px -apple-system,system-ui'; ctx.fillStyle = star ? '#ffd35a' : '#8fd4a8';
-      ctx.fillText(star ? '★' : done ? '✓' : '', bx + bw - 5, by + 11);
-      ctx.textAlign = 'center'; ctx.fillStyle = '#c9d0d6'; ctx.font = '600 9px -apple-system,system-ui';
-      wrapText(R2.name, bx + bw / 2, by + bh * 0.52, bw - 6, 10);
+      drawTileText(i, R2.name, bx, by, bw, bh, star ? '★' : done ? '✓' : '', star ? '#ffd35a' : '#8fd4a8', tileFont);
       menuRects.push({ x: bx, y: by, w: bw, h: bh, i });
     }
   }
-  ctx.fillStyle = '#59626b'; ctx.font = '600 11px -apple-system,system-ui'; ctx.textAlign = 'center';
-  ctx.fillText('tap a room to play it', CW / 2, CH - 14);
+  titleBtns.tip = null;
+  if (showInstallTip()) {
+    const tipTxt = 'Play it like an app: tap Share, then Add to Home Screen', tf = '600 11px -apple-system,system-ui';
+    ctx.font = tf; const tw = Math.min(ctx.measureText(tipTxt).width + 50, CW - SAL - SAR - 120), tx = CW / 2 - tw / 2, ty = CH - 26;
+    ctx.fillStyle = 'rgba(58,160,255,0.16)'; roundRect(tx, ty, tw, 23, 11); ctx.fill();
+    ctx.strokeStyle = 'rgba(58,160,255,0.45)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = '#cfe6ff'; ctx.textAlign = 'center'; ctx.fillText(tipTxt, CW / 2 - 9, ty + 11.5);
+    ctx.fillStyle = '#8fb6dd'; ctx.font = '700 12px -apple-system,system-ui'; ctx.fillText('✕', tx + tw - 15, ty + 11.5);
+    titleBtns.tip = { x: tx, y: ty, w: tw, h: CH - ty };
+  } else {
+    ctx.fillStyle = '#59626b'; ctx.font = '600 11px -apple-system,system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('tap a room to play it', CW / 2, CH - 14);
+  }
   ctx.textAlign = 'right'; ctx.fillStyle = '#4a535b'; ctx.font = '600 10px -apple-system,system-ui';
   ctx.fillText('v' + GAME_VERSION, CW - SAR - 14, CH - 14);
   ctx.restore();
@@ -2824,7 +2893,7 @@ function drawPause() {
   ];
   ctx.restore();
 }
-function goTitle() { S.voicePanel = false; S.mode = 'title'; S.showHint = false; S.hintRoom = -1; input.move = 0; joy.id = null; }
+function goTitle() { if (updateReady) { try { location.reload(); return; } catch (e) {} } S.voicePanel = false; S.mode = 'title'; S.showHint = false; S.hintRoom = -1; input.move = 0; joy.id = null; }
 
 // ---------- Input ----------
 const joy = { id: null, ox: 0, oy: 0, dx: 0, dy: 0, armed: true };
@@ -2842,6 +2911,7 @@ function handleTap(x, y, color) {
   if (S.mode === 'title') {
     let i = -1;
     if (inRect(titleBtns.voice, x, y)) { S.voicePanel = true; loadVoices(); return; }
+    if (titleBtns.tip && inRect(titleBtns.tip, x, y)) { S.tipDone = true; save(); return; }
     if (inRect(titleBtns.cont, x, y)) i = firstUncleared();
     const r = menuRects.find(r => inRect(r, x, y)); if (r) i = r.i;
     if (i >= 0) { loadRoom(i); S.mode = 'card'; S.cardKind = 'intro'; sfx('grab'); }
@@ -2947,6 +3017,34 @@ window.TEST = TEST;
 
 resize(); loadRoom(firstUncleared()); S.mode = 'title';
 requestAnimationFrame(frame);
+
+// ---------- Home screen app ----------
+// sw.js keeps a copy for offline play but always asks the network first, so anyone online gets the newest
+// version. A home-screen app can also sit open in the background for days, so whenever it comes back to the
+// front it checks for a newer version: it reloads straight away on the title screen, or the next time the
+// player gets back to it, so nobody loses a room in progress.
+const IS_TOP = (() => { try { return window.self === window.top; } catch (e) { return false; } })();
+const ON_WEB = (() => { try { return IS_TOP && location.protocol === 'https:'; } catch (e) { return false; } })();
+if (ON_WEB && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
+}
+let updateReady = false, lastUpdateCheck = 0;
+function checkForUpdate() {
+  if (!ON_WEB || updateReady || typeof fetch !== 'function') return;
+  const now = Date.now(); if (now - lastUpdateCheck < 30000) return; lastUpdateCheck = now;
+  fetch(location.pathname, { cache: 'no-store' }).then(r => (r.ok ? r.text() : '')).then(t => {
+    const m = t.match(/const GAME_VERSION = '([\d.]+)'/);
+    if (m && m[1] !== GAME_VERSION) { updateReady = true; if (S.mode === 'title' && !S.voicePanel) location.reload(); }
+  }).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
+function isAppleTouch() {
+  try { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); } catch (e) { return false; }
+}
+function isInstalled() {
+  try { return navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); } catch (e) { return false; }
+}
+function showInstallTip() { return ON_WEB && !S.tipDone && isAppleTouch() && !isInstalled(); }
 </script>
 </body>
 </html>
