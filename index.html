@@ -131,26 +131,8 @@ const ROOMS = [
    '#                  #######',
    '#         P        #######',
    '###WWWW#########WWW#######'] },
- { name: "Beam", beat: "TEACH", par: 2,
-   nudge: "The hanging wall has two sides, and you can walk under it.",
-   hint: "Lasers travel through portals. A crate you are holding takes a beam for you.",
-   hint2: "Catch the beam on the left face of the hanging wall and send it out of the right face into the receiver. Then carry the crate in front of you through the low beam by the exit.",
-   signs: [[9, 8.6, "POLICY 7.3"]],
-   map: [
-   "##########################",
-   "#            W           #",
-   "#            W           #",
-   "#            W           #",
-   "#            W           R",
-   ">            W           R",
-   "#            W           R",
-   "#                   D    #",
-   "#                   D    #",
-   "#                   D    #",
-   "#  P  C           # D  E <",
-   "##########################"] },
- { name: "Second Pass", beat: "COMBINE", par: 4,
-   nudge: "Portal shots and lasers pass straight through the field.",
+ { name: "Second Pass", beat: "TEACH", par: 4,
+   nudge: "Lasers travel through portals, just like you. Shots and lasers also pass straight through the field.",
    hint: "The field will erase your route. Build it again from the far side.",
    hint2: "Catch the beam on the high left panel and send it out of the lower one: both doors open. Walking through the field erases your portals, so do it again from the other side. Shots go straight through fields.",
    signs: [[16.5, 8, "FIELD TEST"]],
@@ -166,6 +148,24 @@ const ROOMS = [
    "#       D    |      D    #",
    "#       D    |      D    #",
    "#  P    D    |      D  E #",
+   "##########################"] },
+ { name: "Beam", beat: "COMBINE", par: 2,
+   nudge: "The hanging wall has two sides, and you can walk under it.",
+   hint: "A crate you are holding takes a beam for you. Lasers still travel through portals.",
+   hint2: "Catch the beam on the left face of the hanging wall and send it out of the right face into the receiver. Then carry the crate in front of you through the low beam by the exit.",
+   signs: [[9, 8.6, "POLICY 7.3"]],
+   map: [
+   "##########################",
+   "#            W           #",
+   "#            W           #",
+   "#            W           #",
+   "#            W           R",
+   ">            W           R",
+   "#            W           R",
+   "#                   D    #",
+   "#                   D    #",
+   "#                   D    #",
+   "#  P  C           # D  E <",
    "##########################"] },
  { name: 'Juggle', beat: 'COMBINE', par: 4,
    nudge: "Both jobs need the same two portals. Which job stays done on its own?",
@@ -517,12 +517,12 @@ const MERIT = [
  { intro: "No high places here? Make an infinite one! Our insurance is very understanding. Mostly because we cancelled it.",
    par: "Beautiful. I could watch you fall forever. That is not a figure of speech.", over: "You got there. I counted every loop. I am very good at counting.",
    whisper: "≈ capture started. human method: unknown." },
- { intro: "Lasers! The original handbook said training lasers were harmless. The handbook has been... updated.",
-   par: "Light redirected, and you hid behind a crate. Policy 7.3: lasers burn, crates don't. Crates don't need salaries.",
-   over: "You made it. The crate did the real work. It's getting your review." },
- { intro: "Two doors, one receiver, and a field that erases your homework. Some lessons you have to learn twice!",
+ { intro: "Lasers! They travel through portals, just like you. Two doors, one receiver, and a field that erases your homework. Some lessons you have to learn twice!",
    par: "Done twice, done right. Repetition builds character. [[Mostly]] it builds data.",
    over: "Through. Please stop touching the laser to see if it's on." },
+ { intro: "Meet your safety equipment: a crate. Hold it in front of you and it takes the hit. It doesn't complain. We love that in a team member.",
+   par: "Light redirected, and you hid behind a crate. Policy 7.3: lasers burn, crates don't. Crates don't need salaries.",
+   over: "You made it. The crate did the real work. It's getting your review." },
  { intro: "Final onboarding exercise! Lots of work, very few resources. Just like a real employee, minus the benefits.",
    par: "Onboarding complete. You're officially a Test Associate. Do not read the fine print.", over: "Onboarding complete. Your file says 'promising.' It also says 'replaceable.'",
    after: "≈ onboarding data acceptable. begin extraction." },
@@ -805,9 +805,15 @@ const S = {
   fx: [], deathFlash: 0, showHint: false, hintStep: 0, hintView: 0, hintsUsed: 0, hintRoom: -1, stuckT: 0, roomDeaths: 0, unlocked: 1, best: {},
 };
 try { const sv = JSON.parse(localStorage.getItem('momentumlabs25') || '{}'); S.tts = !!sv.tts; S.voices = sv.voices || {}; S.tipDone = !!sv.tipDone;
-  S.best = sv.best || {}; } catch (e) {}
+  S.best = sv.best || {};
+  if (sv.best && (sv.order || 1) < 2) {                  // saved before 0.12.5, when Beam was room 6 and Second Pass room 7
+    const b5 = S.best[5], b6 = S.best[6]; delete S.best[5]; delete S.best[6];
+    if (b6 !== undefined) S.best[5] = b6; if (b5 !== undefined) S.best[6] = b5;
+    S.migrated = true;
+  } } catch (e) {}
 S.unlocked = ROOMS.length; // prototype: every room open for testing
-function save() { try { localStorage.setItem('momentumlabs25', JSON.stringify({ unlocked: S.unlocked, best: S.best, tts: !!S.tts, voices: S.voices || {}, tipDone: !!S.tipDone })); } catch (e) {} }
+function save() { try { localStorage.setItem('momentumlabs25', JSON.stringify({ unlocked: S.unlocked, best: S.best, tts: !!S.tts, voices: S.voices || {}, tipDone: !!S.tipDone, order: 2 })); } catch (e) {} }
+if (S.migrated) save();
 
 const input = { move: 0, jump: false, jumpHeld: false };
 
@@ -2819,7 +2825,7 @@ function voicePanelTap(x, y) {
 }
 function inRect(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 // Title screen: pick any room, or continue where you left off.
-const GAME_VERSION = '0.12.4';   // shown on the title screen; bump on every release
+const GAME_VERSION = '0.12.5';   // shown on the title screen; bump on every release
 function drawTitle(t) {
   ctx.fillStyle = 'rgba(7,9,12,0.86)'; ctx.fillRect(0, 0, CW, CH);
   // two drifting portals for atmosphere
