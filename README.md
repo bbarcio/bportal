@@ -2,7 +2,7 @@
 
 A 2D portal-style puzzle game for iPhone and iPad, in one self-contained HTML file (`index.html`). There are 25 test rooms in three arcs. MERIT, the lab's onboarding AI, has been pushed aside by MARGIN, a rogue AI CFO, and your job is to carry MERIT back to the mainframe.
 
-Current version: 0.13.3 (shown in the bottom-right corner of the title screen).
+Current version: 0.13.4 (shown in the bottom-right corner of the title screen).
 
 ## Play
 
@@ -26,6 +26,7 @@ The page goes live a minute or two later. Every push to `main` updates it. The e
 
 ## Versions
 
+- **0.13.4:** The final room, Room for All of Us, rebuilt, par 6. MERIT now has one dock on top of the mainframe: set her in and the clamps lock her there for good. A separate POWER receiver takes the laser, and a line carries the power to her. Once she wakes she stays awake, frees the caged associate, and switches on her light bridge, which you send through your portals to reach the exit. Her eye now opens on the tower itself.
 - **0.13.3:** Board Room (room 24) rebuilt as a board vote, par 4. MERIT's door needs two votes. Throw the associate off the angled panel into the empty board seat, then send the light rail through the same two portals to bridge the acid, fetch the mirror cube from the seat wall and set it under the board's laser to burn the drone and light the receiver. Do it in the wrong order and the laser burns the associate on its ledge.
 - **0.13.2:** Hostile Takeover (room 23) rebuilt, par 6. A sentry guards MERIT: loop it in an endless fall and fling it off the high wall into a pit of violet pads, where its weight switches off the field at her door. Then loop yourself with MERIT and fling off the angled panel up to her door.
 - **0.13.1:** In-room lines (MARGIN, MERIT and the others) now show in the strip above the room, over the room name, so they no longer cover the top of the room. Short messages like "Bring MERIT with you" moved to the strip below the room.

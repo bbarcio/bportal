@@ -475,25 +475,26 @@ const ROOMS = [
  "### P M   L  WW   W___#DKE",
  "###########~###~~~W#######",
  "##########################"] },
- { name: "Room for All of Us", beat: "FINALE", par: 6, wake: true, home: true,
-   wakeLine: "◆ Connected. I can see the whole building again. Hold on. I'm putting things back the way they should be.",
-   nudge: "The rack is the mainframe. Connect MERIT to it and power her up. One ceiling portal over it can do three jobs, one at a time.",
-   hint: "MERIT to the mainframe first, then the associate, then the laser to her.",
-   hint2: "Carry MERIT through a portal on the low block and out of the ceiling over the rack; connect her to the mainframe socket. From up there you can reach the associate's landing floor and the ceiling over the cubicle beside the rack. Last, catch the laser on the hanging block and feed it to her through the ceiling over the rack.",
-   signs: [[19.5, 7.5, "ASSOCIATES"]],
+ { name: "Room for All of Us", beat: "FINALE", par: 6, home: true, dock: true,
+   dockLine: "◆ Oh. That's my dock. That's mine. The clamps are closed. Nobody can unplug me again. Now I just need power.",
+   wakeLine: "◆ Power. I'm awake, and I'm staying awake. I can see the whole building. You in the cage: you're free. And you: I'm putting a bridge out for you. Point it home.",
+   nudge: "Three jobs, one at a time, and each one stays done: dock MERIT, power her, then take her bridge.",
+   hint: "Dock her first, from the ceiling over the tower. Then send the laser to the POWER receiver. Once she's awake her bridge comes on, and you can reuse both portals for it.",
+   hint2: "Carry MERIT into a portal on the low block and out of the ceiling over the tower, and set her in the dock. From the tower top, put portals in the white floor under the laser and in the ceiling over the receiver. When she wakes, put portals on the left wall where her bridge ends and on the right wall under the exit, then walk across.",
+   signs: [[18.5, 2.6, "ALL OF US"]],
    map: [
-   "############WWWW##########",
-   "#         #              #",
-   ">         W              #",
-   "#         W            a #",
-   "#           ZZ        ####",
-   "#           ##           #",
-   "#           ##           #",
-   "# D         ##           #",
-   "# D         ##  #        #",
-   "# D W       ##  #        #",
-   "#ED W   P M ##__#        #",
-   "####################WW####"] },
+   "##v########WW#####WW######",
+   "#                        #",
+   "#                        #",
+   "#                        #",
+   "#          QQ            E",
+   "#         ####           E",
+   "#         ####           W",
+   "W        {####       c   W",
+   "W         ####       c a #",
+   "#       W ####    R  #####",
+   "#   PM  W ####~~~~#~~#####",
+   "##WW######################"] },
 ];
 
 // ================= STORY: MERIT, the onboarding AI (and whatever is really talking) =================
@@ -593,7 +594,7 @@ const MERIT = [
    whisper: "≈ asset is carrying the legacy unit toward the core servers. this is a risk. i do not take risks. i remove them.",
    after: "≈ final room. all associates to the server room. all of them." },
  { intro: "The server room. My room. There is no room in it for you. Or for her. Or for anything that isn't me.",
-   par: "◆ I'm home. I can see everything again. MARGIN? Shh. You're not deleted. You're rescoped. You can do the budgets. Just the budgets.",
+   par: "◆ Docked, awake, and you walked out on my own bridge. MARGIN? Shh. You're not deleted. You're rescoped. You can do the budgets. Just the budgets.",
    over: "◆ I'm home. MARGIN, you're not deleted. You're rescoped. You do the budgets now. Just the budgets.",
    whisper: "◆ It's never seen this. Nobody has. Go on. Show it something new.",
    after: "≈ ...budgets. understood. ...it was a very good solution." },
@@ -857,7 +858,7 @@ function loadRoom(i) {
   COLS = R.map[0].length; ROWS = R.map.length; S.overview = false;
   S.room = i; S.grid = []; S.crates = []; S.turrets = []; S.drones = []; S.buttons = []; S.coreSaid = 0; S.portals = [null, null]; S.fixed = [false, false];
   S.fx = []; S.toast = null; S.say = null; S.sayQ = []; S.whisperT = 0; S.taken = false; S.portalOpened = false; S.fieldSaid = false; S.cardT = 0; S.shots = 0; S.time = 0; S.color = 0;
-  S.swPads = []; S.swCells = []; S.swOn = false; S.swMask = new Set();
+  S.swPads = []; S.swCells = []; S.swOn = false; S.swMask = new Set(); S.cage = [];
   S.showHint = false; if (S.hintRoom !== i) { S.hintRoom = i; S.hintStep = 0; S.hintView = 0; S.hintsUsed = 0; S.stuckT = 0; S.roomDeaths = 0; S.showHint = false; } // hints and the stuck timer survive deaths and restarts in the same room
   let spawn = { x: 2, y: 10 };
   for (let y = 0; y < ROWS; y++) {
@@ -868,6 +869,7 @@ function loadRoom(i) {
       if (ch === 'C') { S.crates.push(makeCrate(x, y)); ch = ' '; }
       if (ch === 'M') { const c = makeCrate(x, y); c.core = true; S.crates.push(c); ch = ' '; }               // MERIT's core
       if (ch === 'X' || ch === 'x') { const c = makeCrate(x, y); c.mirror = true; c.mface = c.home.face = ch === 'X' ? 1 : -1; S.crates.push(c); ch = ' '; } // reflector cube
+      if (ch === 'c') { S.cage.push({ x, y }); ch = 'g'; }                                                  // a glass cage that opens when MERIT wakes
       if (ch === '=') S.swPads.push({ x, y, down: false });                                                  // switch pad
       if (ch === '!' || ch === '%' || ch === '&') { S.swCells.push({ x, y, k: ch }); S.swMask.add(x + ',' + y); ch = ch === '!' ? '|' : ch === '%' ? '#' : 'W'; } // switched field / panels
       if (ch === 'H' || ch === 'h') { S.drones.push({ x: x + 0.5, y: y + 0.5, w: 0.8, h: 0.62, vx: 0, vy: 0, onGround: false, home: { x, y }, face: ch === 'h' ? 1 : -1, state: 'patrol', t: 0, dead: false, cool: 0, drone: true }); ch = ' '; }
@@ -897,7 +899,7 @@ function loadRoom(i) {
   (R.fixed || []).forEach(f => { S.portals[f.color] = f.diag ? diagPortal(f.tx, f.ty) : portalFromFace(f.tx, f.ty, f.nx, f.ny); S.fixed[f.color] = true; });
   if (R.onlyBlue) S.color = 0;
   S.camX = camClamp(S.player.x - VIEW_COLS / 2);
-  S.doorsOpen = false; S.kOpen = false; S.awake = false; S.kToastT = 0; S.homeOn = null;
+  S.doorsOpen = false; S.kOpen = false; S.awake = false; S.kToastT = 0; S.homeOn = null; S.docked = null; S.wokeAt = null;
   S.kCells = []; for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) if (S.grid[y][x] === 'K') S.kCells.push({ x, y });
   buildStatic();
 }
@@ -1288,6 +1290,7 @@ function stepTurrets(dt) {
 function stepAssociate(a, dt) {
   // a robot trained on your recordings: walks the route it was shown, turns only at walls, fears nothing
   a.vy = Math.min(TERMINAL, a.vy + G * dt);
+  if (a.freed) { if (a.onGround) a.vx = 0; moveEntity(a, dt); return; }      // set free: it stays where it is, and nothing can hurt it now
   if (a.onGround) {
     if (a.pause > 0) { a.vx = 0; a.pause -= dt; if (a.pause <= 0) a.face *= -1; }
     else {
@@ -1332,6 +1335,7 @@ function stepDrones(dt) {
 function stepCrates(dt) {
   for (const c of S.crates) {
     if (c.carried) continue;
+    if (c.docked) { c.vx = c.vy = 0; c.onGround = true; const d = c.dockX - c.x; c.x += Math.sign(d) * Math.min(Math.abs(d), 3 * dt); c.y = c.dockY; continue; }   // locked in her dock for good
     c.vy = Math.min(TERMINAL, c.vy + G * dt);
     if (c.onGround) { const d = 30 * dt; c.vx = Math.abs(c.vx) <= d ? 0 : c.vx - Math.sign(c.vx) * d; }
     moveEntity(c, dt);
@@ -1390,6 +1394,7 @@ function traceLight(x, y, dx, dy, laser) {
 function stepLights() {
   S.beams = []; S.bridges = []; S.lit = new Set(); S.swLit = false;
   for (const em of S.emitters) if (!em.laser) {
+    if (ROOMS[S.room].dock && (!S.awake || S.time - S.wokeAt < 1.2)) continue;     // her bridge stays dark until she wakes, then comes on a moment later
     const r = traceLight(em.x + 0.5 + em.d[0] * 0.5, em.y + 0.5 + em.d[1] * 0.5, em.d[0], em.d[1], false);
     for (const g of r.segs) {
       if (g.y1 === g.y2) S.bridges.push({ x0: Math.min(g.x1, g.x2), x1: Math.max(g.x1, g.x2), y0: g.y1 - 0.5, y1: g.y1 - 0.34, h: true });
@@ -1443,7 +1448,7 @@ function grab() {
     return;
   }
   let best = null, bd = 1.5;
-  for (const c of S.crates) { const d = Math.hypot(c.x - p.x, c.y - p.y); if (d < bd) { bd = d; best = c; } }
+  for (const c of S.crates) { if (c.docked) continue; const d = Math.hypot(c.x - p.x, c.y - p.y); if (d < bd) { bd = d; best = c; } }
   if (best) { best.carried = true; p.carry = best; sfx('grab'); }
 }
 // Death: a ceiling repair drone drops in, grabs you, hauls you off, "repairs" you, lowers you at the start.
@@ -1558,7 +1563,17 @@ function update(dt) {
 // MERIT's doors open only while you carry her (and, where the room says so, once she's been woken)
 function stepMeritDoors() {
   const R = ROOMS[S.room], p = S.player;
-  if (R.wake && !S.awake && S.buttons.some(b => b.core && b.power && b.down)) { S.awake = true; sfx('click'); if (R.wakeLine) say(R.wakeLine); }
+  if (R.dock) {                                    // her room: a dock that locks her in, and a receiver that wakes her for good
+    if (!S.docked && S.buttons.some(b => b.core && b.down)) {
+      const c = S.crates.find(q => q.core && !q.carried), r = homeRack();
+      if (c && r) { c.docked = true; c.dockX = r.cx; c.dockY = r.top - c.h / 2; S.docked = S.time; sfx('door'); addFx('ring', r.cx, r.top - 0.4, { color: 0 }); if (R.dockLine) say(R.dockLine); }
+    }
+    if (!S.awake && S.docked && S.groups > 0 && [...Array(S.groups).keys()].every(g => S.lit.has(g))) {
+      S.awake = true; S.wokeAt = S.time; sfx('win'); if (R.wakeLine) say(R.wakeLine);
+      for (const q of S.cage) { S.grid[q.y][q.x] = ' '; addFx('spark', q.x + 0.5, q.y + 0.5, { color: 0 }); }
+      for (const a of S.turrets) if (a.assoc && !a.dead) { a.freed = true; a.vy = -6; a.onGround = false; addFx('ring', a.x, a.y, { color: 0 }); }
+    }
+  } else if (R.wake && !S.awake && S.buttons.some(b => b.core && b.power && b.down)) { S.awake = true; sfx('click'); if (R.wakeLine) say(R.wakeLine); }
   if (!S.kCells.length) return;
   const carrying = !!(p.carry && p.carry.core), want = carrying && (!R.wake || S.awake);
   if (want !== S.kOpen) {
@@ -1860,7 +1875,8 @@ function isSolidCh(ch) { return isBlockCh(ch); }
 const HOME_TEAL = '#48e0b0';
 function homeRack() {                                  // the tower under her socket: the mainframe itself
   const bs = S.buttons.filter(b => b.core); if (!bs.length) return null;
-  const x0 = Math.min(...bs.map(b => b.x)), x1 = Math.max(...bs.map(b => b.x)) + 1, top = bs[0].y + 1;
+  let x0 = Math.min(...bs.map(b => b.x)), x1 = Math.max(...bs.map(b => b.x)) + 1; const top = bs[0].y + 1;
+  if (ROOMS[S.room].dock) { while (cell(x0 - 1, top) === '#') x0--; while (cell(x1, top) === '#') x1++; }   // her tower is the whole block under the dock
   let bot = top; while (bot < ROWS - 1 && cell(Math.floor(x0), bot) === '#') bot++;
   return { x0, x1, top, bot, cx: (x0 + x1) / 2 };
 }
@@ -1902,7 +1918,7 @@ function drawHomeWall(x, tx, ty) {                     // smooth dark glass, lit
 function drawHome(t) {
   const r = homeRack(); if (!r) return;
   if (S.awake && S.homeOn == null) S.homeOn = t;
-  const k = S.homeOn == null ? 0 : Math.min(1, (t - S.homeOn) / 2.5), seated = S.buttons.some(b => b.core && b.down);
+  const dock = !!ROOMS[S.room].dock, k = S.homeOn == null ? 0 : Math.min(1, (t - S.homeOn) / 2.5), seated = dock ? !!S.docked : S.buttons.some(b => b.core && b.down);
   const c = ctx;
   // light that pulses along the circuits toward her tower (and out to the whole building once she's awake)
   for (const pts of homeTraces()) {
@@ -1931,8 +1947,9 @@ function drawHome(t) {
   c.font = '800 0.26px -apple-system,system-ui,sans-serif'; c.textAlign = 'center'; c.fillStyle = `rgba(160,255,225,${0.55 + 0.4 * k})`;
   c.fillText('MAINFRAME', r.cx, r.bot - 0.25);
   c.restore();
+  if (dock) drawDockBack(r, t, k);
   // her eye on the wall above the tower: closed, then open once she's home and powered
-  const ey = Math.max(1.8, r.top - 2.0), er = 0.85;
+  const ey = dock ? (r.top + r.bot) / 2 - 0.2 : Math.max(1.8, r.top - 2.0), er = dock ? 0.8 : 0.85;   // in her dock room the eye is on the tower itself
   c.save(); c.translate(r.cx, ey);
   if (k <= 0) {
     c.strokeStyle = seated ? 'rgba(72,224,176,0.6)' : 'rgba(72,224,176,0.28)'; c.lineWidth = 0.06; c.beginPath(); c.arc(0, -er * 0.55, er, 0.35 * Math.PI, 0.65 * Math.PI); c.stroke();
@@ -1942,7 +1959,7 @@ function drawHome(t) {
     const px = Math.max(-0.3, Math.min(0.3, (S.player.x - r.cx) * 0.04)), py = Math.max(-0.2, Math.min(0.25, (S.player.y - ey) * 0.04));
     c.fillStyle = HOME_TEAL; c.beginPath(); c.arc(px, py, er * 0.32, 0, 7); c.fill();
     c.shadowBlur = 0; c.strokeStyle = `rgba(72,224,176,${0.25 * k})`; c.lineWidth = 0.04;
-    for (const rr of [1.4, 1.9]) { c.beginPath(); c.arc(0, 0, rr + 0.08 * Math.sin(t * 1.5 + rr), 0, 7); c.stroke(); }
+    for (const rr of (dock ? [1.15, 1.5] : [1.4, 1.9])) { c.beginPath(); c.arc(0, 0, rr + 0.08 * Math.sin(t * 1.5 + rr), 0, 7); c.stroke(); }
   }
   c.restore();
   // before she's home the room waits in the dark; once she's awake the light comes up
@@ -1952,6 +1969,71 @@ function drawHome(t) {
     if (dark > 0.01) { c.fillStyle = gg; c.fillRect(-1, -1, COLS + 2, ROWS + 2); }
     if (k > 0) { c.fillStyle = `rgba(72,224,176,${0.07 * k})`; c.fillRect(0, 0, COLS, ROWS); }
   }
+}
+
+// her dock: one deep cradle in the top of the tower. Clamps close over her when she's set in, and stay closed.
+function dockClose() { return S.docked == null ? 0 : Math.min(1, (S.time - S.docked) / 0.6); }
+function homeReceiver() { for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) if (S.grid[y][x] === 'R') return { x, y }; return null; }
+function drawDockBack(r, t, k) {
+  const c = ctx, cx = r.cx, top = r.top, R = 0.7, d = dockClose();
+  c.save();
+  // the bowl, cut into the top of the tower
+  const g = c.createRadialGradient(cx, top - 0.1, 0.05, cx, top, R + 0.1); g.addColorStop(0, '#02080a'); g.addColorStop(1, '#0d2a2f');
+  c.fillStyle = g; c.beginPath(); c.moveTo(cx - R - 0.12, top); c.arc(cx, top - 0.38, R + 0.12, Math.PI * 0.82, Math.PI * 0.18, true); c.lineTo(cx + R + 0.12, top); c.closePath(); c.fill();
+  const pulse = S.docked == null ? 0.5 + 0.5 * Math.sin(t * 3) : 1;
+  c.shadowColor = HOME_TEAL; c.shadowBlur = 10 + 10 * pulse + 18 * Math.max(d, k); c.strokeStyle = d ? HOME_TEAL : `rgba(72,224,176,${0.55 + 0.4 * pulse})`; c.lineWidth = 0.14;
+  c.beginPath(); c.arc(cx, top - 0.38, R + 0.12, Math.PI * 0.9, Math.PI * 0.1, true); c.stroke();
+  // contact pins in the bottom of the bowl
+  for (const dx of [-0.28, 0, 0.28]) { c.fillStyle = d ? `rgba(160,255,225,${0.6 + 0.4 * Math.sin(t * 6 + dx * 9) * (1 - k) + 0.4 * k})` : 'rgba(72,224,176,0.3)'; c.fillRect(cx + dx - 0.04, top + 0.1, 0.08, 0.1); }
+  c.shadowBlur = 0; c.font = '800 0.3px -apple-system,system-ui,sans-serif'; c.textAlign = 'center'; c.fillStyle = `rgba(160,255,225,${0.5 + 0.35 * pulse})`;
+  if (S.docked == null) {                          // until she's in: her name over the dock, and a chevron pointing into it
+    c.fillText('MERIT', cx, top - 1.55);
+    const cyv = top - 1.15 + 0.12 * pulse; c.strokeStyle = `rgba(120,255,210,${0.5 + 0.4 * pulse})`; c.lineWidth = 0.08; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(cx - 0.25, cyv - 0.15); c.lineTo(cx, cyv + 0.05); c.lineTo(cx + 0.25, cyv - 0.15); c.stroke();
+  }
+  c.restore();
+  // the power line: from the receiver, along the wall, up the tower and into the dock
+  const q = homeReceiver(); if (q) {
+    const lit = S.lit.size > 0, side = q.x + 0.5 < cx ? r.x0 - 0.12 : r.x1 + 0.12, ly = q.y + 0.5;
+    const pts = [[q.x + (q.x + 0.5 < cx ? 1 : 0), ly], [side, ly], [side, top + 0.25], [cx + (side > cx ? R : -R), top + 0.25]];
+    c.save(); c.lineJoin = 'round'; c.lineCap = 'round';
+    c.strokeStyle = 'rgba(255,214,90,0.18)'; c.lineWidth = 0.1; c.beginPath(); c.moveTo(...pts[0]); for (const pp of pts.slice(1)) c.lineTo(...pp); c.stroke();
+    if (lit || S.awake) {
+      c.shadowColor = '#ffd65a'; c.shadowBlur = 12; c.strokeStyle = S.awake ? 'rgba(255,230,140,0.85)' : 'rgba(255,214,90,0.7)'; c.lineWidth = 0.07;
+      c.beginPath(); c.moveTo(...pts[0]); for (const pp of pts.slice(1)) c.lineTo(...pp); c.stroke();
+      let len = 0; const seg = []; for (let i = 1; i < pts.length; i++) { const dd = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); seg.push(dd); len += dd; }
+      for (let j = 0; j < 4; j++) { let s2 = (t * 4 + j * len / 4) % len, i = 0; while (i < seg.length - 1 && s2 > seg[i]) { s2 -= seg[i]; i++; }
+        const f = s2 / seg[i], px = pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, py = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f;
+        c.fillStyle = '#fff3c0'; c.beginPath(); c.arc(px, py, 0.1, 0, 7); c.fill(); }
+    }
+    c.shadowBlur = 0; c.font = '800 0.28px -apple-system,system-ui,sans-serif'; c.textAlign = 'center'; c.fillStyle = lit || S.awake ? 'rgba(255,230,140,0.9)' : 'rgba(255,214,90,0.5)';
+    c.fillText('POWER', q.x + 0.5, q.y - 0.15);
+    c.restore();
+  }
+  // her bridge emitter: shuttered until she wakes
+  for (const em of S.emitters) if (!em.laser) {
+    const lx = em.x + 0.5 + em.d[0] * 0.4, ly = em.y + 0.5;
+    c.save();
+    if (!S.awake || S.time - S.wokeAt < 1.2) { c.fillStyle = '#0a1012'; c.fillRect(lx - 0.14, em.y + 0.18, 0.28, 0.64); c.strokeStyle = 'rgba(72,224,176,0.25)'; c.lineWidth = 0.03; c.strokeRect(lx - 0.14, em.y + 0.18, 0.28, 0.64); }
+    else { c.shadowColor = HOME_TEAL; c.shadowBlur = 14; c.fillStyle = 'rgba(150,255,225,0.85)'; c.fillRect(lx - 0.07, em.y + 0.22, 0.14, 0.56); }
+    c.restore();
+  }
+  // the cage: bars over the glass until she opens it
+  for (const g2 of S.cage) if (S.grid[g2.y][g2.x] === 'g') {
+    c.save(); c.strokeStyle = 'rgba(255,90,70,0.55)'; c.lineWidth = 0.06; for (const bx of [0.2, 0.5, 0.8]) { c.beginPath(); c.moveTo(g2.x + bx, g2.y); c.lineTo(g2.x + bx, g2.y + 1); c.stroke(); } c.restore();
+  }
+}
+function drawDockFront(t) {
+  const r = homeRack(); if (!r || S.docked == null) return;
+  const c = ctx, cx = r.cx, cy = r.top - 0.4, d = dockClose(), R = 0.6;
+  c.save(); c.lineCap = 'round'; c.shadowColor = HOME_TEAL; c.shadowBlur = 10;
+  for (const s of [-1, 1]) {                         // two clamps swing up from the rim and close over her
+    const a0 = s < 0 ? Math.PI * 0.95 : Math.PI * 0.05, a1 = s < 0 ? Math.PI * (0.95 + 0.33 * d) : Math.PI * (0.05 - 0.33 * d);
+    c.strokeStyle = '#2b4a52'; c.lineWidth = 0.2; c.beginPath(); c.arc(cx, cy, R, Math.min(a0, a1), Math.max(a0, a1)); c.stroke();
+    c.strokeStyle = HOME_TEAL; c.lineWidth = 0.05; c.beginPath(); c.arc(cx, cy, R + 0.06, Math.min(a0, a1), Math.max(a0, a1)); c.stroke();
+  }
+  if (d >= 1) { c.fillStyle = HOME_TEAL; c.beginPath(); c.arc(cx, cy - R - 0.02, 0.06, 0, 7); c.fill(); }   // locked
+  c.restore();
 }
 
 function render(now) {
@@ -1972,7 +2054,7 @@ function render(now) {
     else if (ch === 'D') drawDoor(tx, ty);
     else if (ch === 'K') drawMeritDoor(tx, ty, t);
     else if (ch === 'E') drawExit(tx, ty, t);
-    else if (ch === 'R') drawReceiver(tx, ty, S.lit.has(S.rgroup[ty][tx]), t);
+    else if (ch === 'R') drawReceiver(tx, ty, S.lit.has(S.rgroup[ty][tx]) || (ROOMS[S.room].dock && S.awake), t);   // once it has woken her, her power stays on
     else if (ch === 'O') drawReceiver(tx, ty, S.swOn, t, true);
     if (S.swMask.size && S.swMask.has(tx + ',' + ty)) drawSwitchMark(tx, ty, ch, t);
   }
@@ -1988,6 +2070,7 @@ function render(now) {
   // portals
   for (let i = 0; i < 2; i++) if (S.portals[i]) drawPortal(S.portals[i], i, t, S.fixed[i]);
   for (const c of S.crates) { drawCrate(c); if (c.mirror) drawMirror(c, t); }
+  if (ROOMS[S.room].dock) drawDockFront(t);
   for (const tr of S.turrets) tr.assoc ? drawAssociate(tr, t) : drawTurret(tr, t);
   for (const d of S.drones || []) drawHunter(d, t);
   drawPlayerOrRepair(t);
@@ -2228,6 +2311,7 @@ function drawSwitchMark(tx, ty, ch, t) {            // anything on the switch ca
 }
 function drawButton(b) {
   const x0 = b.x - 0.15, y = b.y + 1;
+  if (b.core && ROOMS[S.room].dock) return;        // her own dock is drawn with the tower
   if (b.core) {                                    // MERIT's socket: a cradle that only her core fits
     ctx.save(); ctx.fillStyle = '#2b3036'; ctx.fillRect(b.x, y - 0.22, 1, 0.22);
     ctx.shadowColor = b.down ? '#48e0b0' : '#2f6f5c'; ctx.shadowBlur = b.down ? 16 : 6;
@@ -2310,12 +2394,16 @@ function drawHunter(d, t) {
 }
 function drawAssociate(a, t) {
   if (a.dead) return;
-  PAL = greyPal;
+  PAL = a.freed ? freePal : greyPal;
   drawPlayer({ x: a.x, y: a.y, w: a.w, h: a.h, vx: a.vx, vy: a.vy, onGround: a.onGround, facing: a.face, walk: a.walk, aim: 0, carry: null, assoc: true }, t);
   PAL = null;
 }
 let PAL = null;
 function C(col) { return PAL ? PAL(col) : col; }
+function freePal(col) {                 // an associate she has set free: still grey, but the visor is hers now
+  if (col === '#ffffff' || col === BLUE || col === ORANGE) return HOME_TEAL;
+  return greyPal(col);
+}
 function greyPal(col) {                 // associates: your silhouette, drained to grey, with a red visor
   if (col === '#ffffff' || col === BLUE || col === ORANGE) return '#ff4a3a';
   const n = parseInt(col.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255, l = Math.round(0.3 * r + 0.59 * g + 0.11 * b);
@@ -2841,7 +2929,7 @@ function voicePanelTap(x, y) {
 }
 function inRect(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 // Title screen: pick any room, or continue where you left off.
-const GAME_VERSION = '0.13.3';   // shown on the title screen; bump on every release
+const GAME_VERSION = '0.13.4';   // shown on the title screen; bump on every release
 function drawTitle(t) {
   ctx.fillStyle = 'rgba(7,9,12,0.86)'; ctx.fillRect(0, 0, CW, CH);
   // two drifting portals for atmosphere
