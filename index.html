@@ -459,20 +459,20 @@ const ROOMS = [
    "####WW####################"] },
  { name: "Board Room", beat: "SET PIECE", par: 4,
    nudge: "Her door needs two votes: light on the board's receiver, and someone in the empty seat. Once each job is done, it stays done.",
-   hint: "Throw the associate into the empty seat first. The light rail needs the same two portals, and once the laser is turned it burns anything on the associate's ledge.",
-   hint2: "From the high shelf, put a portal on top of the white block under the end of the associate's ledge. From the floor, put the other on the angled panel and wait for the associate to land in the seat. Then put portals on the right wall the rail hits and the far wall of the acid. Cross, take the mirror cube off the seat wall, set it under the laser facing right, then carry MERIT over.",
+   hint: "Throw the associate into the empty seat first. Once the mirror is on its stand, the turned laser burns anything on the associate's ledge.",
+   hint2: "From the high shelf, put a portal on top of the white block under the end of the associate's ledge. From the floor, put the other on the angled panel and wait for the associate to land in the seat. Then put portals on the right wall the rail hits and the far wall of the acid. Carry the mirror cube up to the stand under the laser and set it in: it clicks in facing the right way. Then carry MERIT over.",
    signs: [[11, 7.6, "THE BOARD"], [20.2, 3.6, "VOTE 1"], [20, 7.4, "VOTE 2"]],
    map: [
  "#####v####################",
  "#                        W",
- "#       }                W",
- "#       g                #",
- "#       g A     H        R",
+ "#    Y  }                W",
+ "#    Y  g                #",
+ "#    Y  g A     H        R",
  "#  ###   ####          DK#",
  "##                     DK#",
  "##                     DK#",
- "###                   XDKE",
- "### P M   L  WW   W___#DKE",
+ "###                    DKE",
+ "### P M X L  WW   W___#DKE",
  "###########~###~~~W#######",
  "##########################"] },
  { name: "Room for All of Us", beat: "FINALE", par: 6, home: true, dock: true,
@@ -848,6 +848,7 @@ function solidFor(ch, isCrate) {
   if (ch === 'D') return !S.doorsOpen;
   if (ch === 'K') return !S.kOpen;                 // MERIT's door: open only while you carry her
   if (ch === '|') return isCrate;
+  if (ch === 'Y') return !isCrate;                 // mirror stand: a frame you can't walk into; the cube and light go straight through
   return false;
 }
 function shotStops(ch) { return isBlockCh(ch) || (ch === 'D' && !S.doorsOpen) || (ch === 'K' && !S.kOpen); }
@@ -883,6 +884,7 @@ function loadRoom(i) {
     S.grid.push(row);
   }
   S.spawn = spawn;
+  S.stands = []; for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) if (S.grid[y][x] === 'Y' && (y + 1 >= ROWS || S.grid[y + 1][x] !== 'Y')) S.stands.push({ x, y, face: 1 });
   S.emitters = []; S.rgroup = []; S.groups = 0; S.beams = []; S.bridges = []; S.lit = new Set();
   for (let y = 0; y < ROWS; y++) { S.rgroup.push(new Array(COLS).fill(-1)); }
   for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
@@ -1339,6 +1341,10 @@ function stepCrates(dt) {
     c.vy = Math.min(TERMINAL, c.vy + G * dt);
     if (c.onGround) { const d = 30 * dt; c.vx = Math.abs(c.vx) <= d ? 0 : c.vx - Math.sign(c.vx) * d; }
     moveEntity(c, dt);
+    if (c.mirror) {                                  // a mirror set down near its stand clicks into place, facing the way the stand says
+      const st = c.onGround && (S.stands || []).find(q => Math.abs(c.x - (q.x + 0.5)) < 0.8 && Math.abs(c.y + c.h / 2 - (q.y + 1)) < 0.15);
+      if (st) { if (c.onStand !== st) { c.onStand = st; sfx('click'); addFx('ring', st.x + 0.5, st.y + 0.6, { color: 0 }); } c.x = st.x + 0.5; c.vx = 0; c.mface = st.face; } else c.onStand = null;
+    }
     if (overlapsCells(c, (ch, tx, ty) => ch === '~' && c.y + c.h / 2 > ty + 0.3) || c.y > ROWS + 3) { resetCrate(c); sfx('fizzle'); }
   }
 }
@@ -1379,12 +1385,13 @@ function traceLight(x, y, dx, dy, laser) {
     const pi = portalOnFace(hx, hy, -dx, -dy);
     if (pi >= 0 && bothPortals()) {
       const p = S.portals[pi], q = S.portals[1 - pi];
-      if (q.diag) return out; // light doesn't survive an angled exit
+      if (q.diag) { out.fizz = [q.cx + q.nx * 0.25, q.cy + q.ny * 0.25]; return out; } // light doesn't survive an angled exit
       const tin = [-p.ny, p.nx], t = (hx - p.cx) * tin[0] + (hy - p.cy) * tin[1];
       const tout = mapVec(p, q, tin[0], tin[1]);
       x = q.cx + tout[0] * t; y = q.cy + tout[1] * t; dx = q.nx; dy = q.ny;
       continue;
     }
+    if (isWedge(ch) && S.portals.some(q => q && q.diag && q.tx === ix && q.ty === iy)) out.fizz = [hx, hy];   // nor does it go into one
     if (laser && ch === 'R') out.hitR = S.rgroup[iy][ix];
     if (laser && ch === 'O') out.hitO = true;
     return out;
@@ -1392,10 +1399,10 @@ function traceLight(x, y, dx, dy, laser) {
   return out;
 }
 function stepLights() {
-  S.beams = []; S.bridges = []; S.lit = new Set(); S.swLit = false;
+  S.beams = []; S.bridges = []; S.lit = new Set(); S.swLit = false; S.fizz = [];
   for (const em of S.emitters) if (!em.laser) {
     if (ROOMS[S.room].dock && (!S.awake || S.time - S.wokeAt < 1.2)) continue;     // her bridge stays dark until she wakes, then comes on a moment later
-    const r = traceLight(em.x + 0.5 + em.d[0] * 0.5, em.y + 0.5 + em.d[1] * 0.5, em.d[0], em.d[1], false);
+    const r = traceLight(em.x + 0.5 + em.d[0] * 0.5, em.y + 0.5 + em.d[1] * 0.5, em.d[0], em.d[1], false); if (r.fizz) S.fizz.push({ at: r.fizz, laser: false });
     for (const g of r.segs) {
       if (g.y1 === g.y2) S.bridges.push({ x0: Math.min(g.x1, g.x2), x1: Math.max(g.x1, g.x2), y0: g.y1 - 0.5, y1: g.y1 - 0.34, h: true });
       else S.bridges.push({ x0: g.x1 - 0.08, x1: g.x1 + 0.08, y0: Math.min(g.y1, g.y2), y1: Math.max(g.y1, g.y2), h: false });
@@ -1404,6 +1411,7 @@ function stepLights() {
   let killed = false;
   for (const em of S.emitters) if (em.laser) {
     const r = traceLight(em.x + 0.5 + em.d[0] * 0.5, em.y + 0.5 + em.d[1] * 0.5, em.d[0], em.d[1], true);
+    if (r.fizz) S.fizz.push({ at: r.fizz, laser: true });
     S.beams.push(...r.segs); if (r.hitR >= 0) S.lit.add(r.hitR); if (r.hitO) S.swLit = true; if (r.killed) killed = true;
   }
   if (killed) die('laser');
@@ -1449,7 +1457,7 @@ function grab() {
   }
   let best = null, bd = 1.5;
   for (const c of S.crates) { if (c.docked) continue; const d = Math.hypot(c.x - p.x, c.y - p.y); if (d < bd) { bd = d; best = c; } }
-  if (best) { best.carried = true; p.carry = best; sfx('grab'); }
+  if (best) { best.carried = true; best.onStand = null; p.carry = best; sfx('grab'); }
 }
 // Death: a ceiling repair drone drops in, grabs you, hauls you off, "repairs" you, lowers you at the start.
 const REP = { grab0: 0.45, grab: 1.15, lift: 1.75, drop: 2.5, done: 2.75, gone: 3.3 };
@@ -2056,6 +2064,7 @@ function render(now) {
     else if (ch === 'D') drawDoor(tx, ty);
     else if (ch === 'K') drawMeritDoor(tx, ty, t);
     else if (ch === 'E') drawExit(tx, ty, t);
+    else if (ch === 'Y') drawStand(tx, ty, t);
     else if (ch === 'R') drawReceiver(tx, ty, S.lit.has(S.rgroup[ty][tx]) || ((ROOMS[S.room].dock || ROOMS[S.room].wakeLit) && S.awake), t);   // once it has woken her, her power stays on
     else if (ch === 'O') drawReceiver(tx, ty, S.swOn, t, true);
     if (S.swMask.size && S.swMask.has(tx + ',' + ty)) drawSwitchMark(tx, ty, ch, t);
@@ -2077,6 +2086,15 @@ function render(now) {
   for (const d of S.drones || []) drawHunter(d, t);
   drawPlayerOrRepair(t);
   drawBeams(t);
+  for (const f of S.fizz || []) {                  // light that meets an angled portal sputters out there
+    const [fx, fy] = f.at, col = f.laser ? '255,120,90' : '140,230,255';
+    ctx.save(); ctx.shadowColor = `rgb(${col})`; ctx.shadowBlur = 10;
+    ctx.fillStyle = `rgba(255,255,255,${0.75 + 0.25 * Math.sin(t * 20)})`; ctx.beginPath(); ctx.arc(fx, fy, 0.09, 0, 7); ctx.fill();
+    for (let k = 0; k < 9; k++) { const ph = (t * 3 + k * 0.37) % 1, a = t * 7 + k * 1.7, r = 0.12 + 0.38 * ph;
+      ctx.fillStyle = `rgba(${col},${1 - 0.8 * ph})`; ctx.fillRect(fx + Math.cos(a) * r - 0.05, fy + Math.sin(a) * r - 0.05, 0.1, 0.1); }
+    ctx.strokeStyle = `rgba(${col},${0.55 + 0.35 * Math.sin(t * 12)})`; ctx.lineWidth = 0.06; ctx.beginPath(); ctx.arc(fx, fy, 0.3 + 0.06 * Math.sin(t * 9), 0, 7); ctx.stroke();
+    ctx.restore();
+  }
   if (S.rep && S.rep.reloaded && S.rep.t >= REP.drop) {
     const k = (S.rep.t - REP.drop) / (REP.gone - REP.drop), p = S.player;
     ctx.save(); ctx.globalAlpha = Math.max(0, 1 - k); ctx.fillStyle = '#ffb020'; ctx.font = '800 0.34px -apple-system,system-ui,sans-serif'; ctx.textAlign = 'left';
@@ -2136,6 +2154,20 @@ function drawEnding(t) {
     ctx.fillStyle = '#8f9aa3'; ctx.font = '500 12px -apple-system,system-ui'; ctx.fillText('designed and played by Bernie · built with Claude · thanks for testing', CW / 2, CH * 0.8 + 24);
     ctx.fillStyle = '#5fd39a'; ctx.font = '700 12px -apple-system,system-ui'; ctx.fillText('TAP FOR ROOM SELECT', CW / 2, CH - 24);
   } else { ctx.fillStyle = '#4b555d'; ctx.font = '600 11px -apple-system,system-ui'; ctx.fillText('tap to skip ahead', CW / 2, CH - 20); }
+  ctx.restore();
+}
+function drawStand(tx, ty, t) {                   // mirror stand: two rails with a cradle at the foot; the laser runs down between them
+  const foot = cell(tx, ty + 1) !== 'Y', top = cell(tx, ty - 1) !== 'Y';
+  const seated = foot && S.crates.some(c => c.mirror && !c.carried && c.onStand && c.onStand.x === tx && c.onStand.y === ty);
+  ctx.save();
+  ctx.fillStyle = '#4a525a'; ctx.fillRect(tx + 0.02, ty, 0.1, 1); ctx.fillRect(tx + 0.88, ty, 0.1, 1);
+  ctx.fillStyle = '#6b757e'; ctx.fillRect(tx + 0.02, ty + 0.02, 0.96, 0.06);
+  if (top) { ctx.font = '800 0.2px -apple-system,system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = seated ? '#bfffd8' : 'rgba(255,214,120,0.85)'; ctx.fillText('MIRROR', tx + 0.5, ty - 0.08); }
+  if (foot) {
+    ctx.strokeStyle = seated ? '#4dff9a' : '#ffb347'; ctx.lineWidth = 0.07; ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = seated ? 12 : 6 + 4 * Math.sin(t * 4);
+    ctx.beginPath(); ctx.moveTo(tx + 0.08, ty + 0.55); ctx.lineTo(tx + 0.08, ty + 0.96); ctx.lineTo(tx + 0.92, ty + 0.96); ctx.lineTo(tx + 0.92, ty + 0.55); ctx.stroke();   // the cradle the cube sits in
+    if (!seated) { ctx.setLineDash([0.08, 0.07]); ctx.lineWidth = 0.04; ctx.beginPath(); ctx.moveTo(tx + 0.14, ty + 0.2); ctx.lineTo(tx + 0.86, ty + 0.9); ctx.stroke(); ctx.setLineDash([]); }   // where the mirror goes
+  }
   ctx.restore();
 }
 function drawReceiver(tx, ty, lit, t, sw) {
@@ -2932,7 +2964,7 @@ function voicePanelTap(x, y) {
 }
 function inRect(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 // Title screen: pick any room, or continue where you left off.
-const GAME_VERSION = '0.13.7';   // shown on the title screen; bump on every release
+const GAME_VERSION = '0.13.8';   // shown on the title screen; bump on every release
 function drawTitle(t) {
   ctx.fillStyle = 'rgba(7,9,12,0.86)'; ctx.fillRect(0, 0, CW, CH);
   // two drifting portals for atmosphere
