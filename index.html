@@ -2274,6 +2274,7 @@ function drawHatch(tx, ty, t) {                   // off the test track: a maint
   ctx.restore();
 }
 function drawExit(tx, ty, t) {
+  if (cell(tx, ty + 1) === 'E') return;               // a two-tile exit gets one door, drawn from its bottom tile
   if (inMaintenance()) return drawHatch(tx, ty, t);
   const x0 = tx - 0.1, y0 = ty - 1, w = 1.2, h = 2;
   ctx.fillStyle = '#23272c'; ctx.fillRect(x0 - 0.08, y0 - 0.1, w + 0.16, h + 0.1);
@@ -2929,7 +2930,7 @@ function voicePanelTap(x, y) {
 }
 function inRect(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 // Title screen: pick any room, or continue where you left off.
-const GAME_VERSION = '0.13.4';   // shown on the title screen; bump on every release
+const GAME_VERSION = '0.13.5';   // shown on the title screen; bump on every release
 function drawTitle(t) {
   ctx.fillStyle = 'rgba(7,9,12,0.86)'; ctx.fillRect(0, 0, CW, CH);
   // two drifting portals for atmosphere
