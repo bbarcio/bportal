@@ -778,22 +778,34 @@ function drawEye(cx, cy, r, voice, t) {
   else { ctx.beginPath(); ctx.arc(px, py, r * (other ? 0.22 + 0.08 * Math.sin(t * 30) : 0.32), 0, 7); ctx.fill(); }
   ctx.restore();
 }
-function drawVoiceBox(ys, t) {
-  const s = S.say; if (!s) return ys;
-  const roomW = VIEW_COLS * SC, bw = Math.min(520, roomW - 40), bx = OX + roomW / 2 - bw / 2;
-  ctx.save(); ctx.font = (s.voice === 'other' ? 'italic ' : '') + '600 13px -apple-system,system-ui,sans-serif';
+// In-room lines sit in the strip above the room, over the room name, so they never hide the ceiling.
+// The box runs from the left screen edge to the button rail, so most lines fit on one or two lines.
+// Long lines step the type down a size to fit the strip (they may reach a few pixels onto the ceiling row). If the screen has no strip to speak of (a short browser
+// window), the box goes to the top or bottom edge, whichever is farther from the player.
+function voiceLayout(s) {
+  const bx = SAL + 8, bw = Math.max(200, Math.min(860, CW - SAR - GUT - 8 - bx));   // the top of the move-stick rail is free, so the box uses it too
+  const it = s.voice === 'other' ? 'italic ' : '', strip = OY - 6;
+  let fs = 13, lh = 16, n = 1, h = 0;
+  for (fs of [13, 12]) { lh = fs + 3; ctx.font = it + '600 ' + fs + 'px -apple-system,system-ui,sans-serif'; n = measureLines(s.text, bw - 54); h = 10 + n * lh; if (h <= strip) break; }
+  let by = 4;
+  if (h > strip + 10) { const V = getView(), py = V.oy + S.player.y * V.sc; if (py < CH / 2) by = CH - SAB - 4 - h; }
+  return { bx, by, bw, h, fs, lh, n, font: ctx.font };
+}
+function drawVoiceBox(t) {
+  const s = S.say; if (!s) return null;
+  ctx.save();
+  const L = voiceLayout(s); ctx.font = L.font;
   const vio = s.voice === 'other' || s.voice === 'margin';
-  const n = measureLines(s.text, bw - 64), h = 18 + n * 17;
   const life = s.text.length / 38 + 3.4, a = Math.min(1, s.t / 0.2, (life - s.t) / 0.4);
   ctx.globalAlpha = Math.max(0, a);
-  const other = s.voice === 'other';
-  ctx.fillStyle = vio ? 'rgba(26,14,40,0.92)' : 'rgba(10,22,24,0.9)'; roundRect(bx, ys, bw, h, 12); ctx.fill();
+  ctx.fillStyle = vio ? 'rgba(26,14,40,0.97)' : 'rgba(10,22,24,0.97)'; roundRect(L.bx, L.by, L.bw, L.h, Math.min(12, L.h / 2)); ctx.fill();
   ctx.strokeStyle = vio ? 'rgba(180,140,255,0.55)' : 'rgba(72,224,176,0.45)'; ctx.lineWidth = 1; ctx.stroke();
-  drawEye(bx + 22, ys + h / 2, 12, s.voice, t);
+  drawEye(L.bx + 20, L.by + L.h / 2, Math.min(11, L.h / 2 - 3), s.voice, t);
   ctx.textBaseline = 'middle';
-  richText(s.text, bx + 44, ys + 17, bw - 64, 17, vio ? '#d8c4ff' : '#d8f5ea', 'left', Math.floor(s.t * 38), t, '#b48cff');
+  richText(s.text, L.bx + 40, L.by + 5 + L.lh / 2, L.bw - 54, L.lh, vio ? '#d8c4ff' : '#d8f5ea', 'left', Math.floor(s.t * 38), t, '#b48cff');
   ctx.restore();
-  return ys + h + 6;
+  UI.voiceBox = L;
+  return L;
 }
 
 // ---------- State ----------
@@ -2544,7 +2556,9 @@ function drawHUD() {
   ctx.fillStyle = '#0d0f12'; ctx.fillRect(0, 0, SAL + GUTL, CH);
   ctx.fillStyle = 'rgba(255,255,255,0.05)'; ctx.fillRect(SAL + GUTL - 1, 0, 1, CH);
   const R = ROOMS[S.room];
-  ctx.save(); ctx.font = '600 13px -apple-system,system-ui,sans-serif'; ctx.textBaseline = 'middle';
+  let vA = 0;                                            // the room name fades out while a line is showing over it
+  if (S.say && ((S.mode === 'play' && !S.showHint) || S.mode === 'repair')) { ctx.save(); const L = voiceLayout(S.say), life = S.say.text.length / 38 + 3.4; ctx.restore(); if (L.by < OY) vA = clamp(Math.min(S.say.t / 0.2, (life - S.say.t) / 0.4), 0, 1); }
+  ctx.save(); ctx.globalAlpha = 1 - vA; ctx.font = '600 13px -apple-system,system-ui,sans-serif'; ctx.textBaseline = 'middle';
   ctx.fillStyle = 'rgba(10,12,15,0.6)'; const label = `ROOM ${S.room + 1} · ${R.name.toUpperCase()}`; const w = ctx.measureText(label).width + 150;
   const px = OX + 8; roundRect(px, 12, w, 28, 14); ctx.fill();
   ctx.fillStyle = '#e8ecef'; ctx.fillText(label, px + 12, 27);
@@ -2555,7 +2569,7 @@ function drawHUD() {
     const cx = sx0 + ctx.measureText(stat).width + 14 + i * 16;
     ctx.beginPath(); ctx.arc(cx, 27, 5.5, 0, 7);
     if (S.portals[i]) { ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 8; ctx.fill(); ctx.shadowBlur = 0; }
-    else { ctx.strokeStyle = col; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.5; ctx.stroke(); ctx.globalAlpha = 1; }
+    else { ctx.strokeStyle = col; ctx.globalAlpha = 0.55 * (1 - vA); ctx.lineWidth = 1.5; ctx.stroke(); ctx.globalAlpha = 1 - vA; }
   });
   ctx.restore();
   drawCircleBtn(UI.restart, '#2a2f35', '↻'); drawCircleBtn(UI.menu, '#2a2f35', '≡');
@@ -2565,14 +2579,15 @@ function drawHUD() {
     drawCircleBtn(UI.hint, '#5a4a22', '?', '#ffd98a');
   } else drawCircleBtn(UI.hint, S.showHint ? '#5a4a22' : '#2a2f35', S.showHint ? '✕' : S.hintStep ? `?${S.hintStep}` : '?', S.showHint ? '#ffd98a' : undefined);
   if (UI.map) drawCircleBtn(UI.map, S.overview ? '#2f6f4c' : '#2a2f35', 'MAP');
-  let ys = 48; const tnow = performance.now() / 1000, rcx = OX + VIEW_COLS * SC / 2;
-  if ((S.mode === 'play' && !S.showHint) || S.mode === 'repair') ys = drawVoiceBox(ys, tnow);
+  const tnow = performance.now() / 1000, rcx = OX + VIEW_COLS * SC / 2;
+  UI.voiceBox = null; if ((S.mode === 'play' && !S.showHint) || S.mode === 'repair') drawVoiceBox(tnow);
   UI.hintPanel = null;
   if (S.showHint && S.hintStep > 0 && S.mode === 'play') drawHintPanel(tnow);
   if (S.toast && S.mode === 'play' && !S.showHint) {
     const a = Math.min(1, S.toast.t / 0.4);
     ctx.save(); ctx.globalAlpha = a; ctx.font = '600 14px -apple-system,system-ui,sans-serif'; const tw = ctx.measureText(S.toast.text).width;
-    ctx.fillStyle = 'rgba(14,30,44,0.9)'; roundRect(rcx - tw / 2 - 16, ys, tw + 32, 30, 15); ctx.fill();
+    const vb = UI.voiceBox, low = OY >= 34 ? CH - OY / 2 - 15 : CH - SAB - 40, ys = vb && vb.by > CH / 2 ? 8 : low;   // the strip under the room
+    ctx.fillStyle = 'rgba(14,30,44,0.92)'; roundRect(rcx - tw / 2 - 16, ys, tw + 32, 30, 15); ctx.fill();
     ctx.strokeStyle = 'rgba(160,220,255,0.6)'; ctx.lineWidth = 1; ctx.stroke();
     ctx.fillStyle = '#cfefff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(S.toast.text, rcx, ys + 16); ctx.restore();
   }
@@ -2592,7 +2607,7 @@ function drawHUD() {
   ctx.globalAlpha = 0.6; ctx.fillStyle = '#8b96a0'; ctx.font = '600 10px -apple-system,system-ui'; ctx.textAlign = 'center';
   ctx.fillText('MOVE', jx, jy - 56); ctx.fillText('flick ↑ jump', jx, jy + 70);
   ctx.restore();
-  if (S.mode === 'play' && S.time < 6 && !S.showHint) {
+  if (S.mode === 'play' && S.time < 6 && !S.showHint && !S.toast) {
     ctx.save(); ctx.globalAlpha = 0.45; ctx.fillStyle = '#cfd6dd'; ctx.font = '600 12px -apple-system,system-ui'; ctx.textAlign = 'center';
     ctx.fillText('tap anywhere in the room to shoot toward it', OX + VIEW_COLS * SC / 2, CH - 24); ctx.restore();
   }
@@ -2826,7 +2841,7 @@ function voicePanelTap(x, y) {
 }
 function inRect(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 // Title screen: pick any room, or continue where you left off.
-const GAME_VERSION = '0.13.0';   // shown on the title screen; bump on every release
+const GAME_VERSION = '0.13.1';   // shown on the title screen; bump on every release
 function drawTitle(t) {
   ctx.fillStyle = 'rgba(7,9,12,0.86)'; ctx.fillRect(0, 0, CW, CH);
   // two drifting portals for atmosphere
