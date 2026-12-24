@@ -385,7 +385,7 @@ const ROOMS = [
    '#M == !  C   P  ##   K E #',
    '###########WW#############'] },
  { name: "Reboot", beat: "COMBINE", par: 5, wake: true, wakeLit: true,
-   wakeLine: "◆ I... I can feel the building again. Please don't leave me up here. Come and get me?",
+   wakeLine: "◆ I... I can feel the building again. Please don't leave me here. Come and get me?",
    nudge: "Her door opens only once she's awake. Seat her in her curve, then put the laser on the receiver beside her.",
    hint: "The ceiling portal that drops her into her curve can also bring the laser down onto the receiver beside her. She blocks lasers, so it has to land next to her. Then go and get her.",
    hint2: "Put a portal in the ceiling over her curve and the other under her. Then move the floor portal to the upper left panel to catch the laser: it comes down beside her, onto the receiver in the floor, and wakes her. Walk through the field and pick her up. Put one portal on the upper left panel again and the other in the white floor on her side, and carry her in.",
@@ -2964,7 +2964,7 @@ function voicePanelTap(x, y) {
 }
 function inRect(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 // Title screen: pick any room, or continue where you left off.
-const GAME_VERSION = '0.13.8';   // shown on the title screen; bump on every release
+const GAME_VERSION = '0.13.9';   // shown on the title screen; bump on every release
 function drawTitle(t) {
   ctx.fillStyle = 'rgba(7,9,12,0.86)'; ctx.fillRect(0, 0, CW, CH);
   // two drifting portals for atmosphere
