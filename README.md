@@ -2,7 +2,7 @@
 
 A 2D portal-style puzzle game for iPhone and iPad, in one self-contained HTML file (`index.html`). There are 25 test rooms in three arcs. MERIT, the lab's onboarding AI, has been pushed aside by MARGIN, a rogue AI CFO, and your job is to carry MERIT back to the mainframe.
 
-Current version: 0.13.9 (shown in the bottom-right corner of the title screen).
+Current version: 0.14.0 (shown in the bottom-right corner of the title screen).
 
 ## Play
 
@@ -26,6 +26,7 @@ The page goes live a minute or two later. Every push to `main` updates it. The e
 
 ## Versions
 
+- **0.14.0:** New closing text: MERIT and MARGIN on learning from each other and working together, a team photo, and one (1) cake. Each ending line now stays up long enough to read and hear, and the cake line gets an extra beat before the credits. Two lines in the final room changed to match.
 - **0.13.9:** Reboot (room 20): MERIT's wake line now says "Please don't leave me here", since she's on the ground.
 - **0.13.8:** Board Room (room 24): the mirror cube now starts on your side next to MERIT, and a stand under the laser catches it. Set it down near the stand and it clicks in facing the right way; the stand's frame also stops you walking into the beam. Angled portals now show a visible sputter where they swallow a laser or a light bridge (every room with angled panels; nothing plays differently).
 - **0.13.7:** Reboot (room 20) redone: MERIT sits in one curve, and a laser receiver in the floor beside her takes the beam. She wakes when she's seated and the receiver is lit, since she blocks lasers. The upper left panel is now one portal spot, so any tap there sends the beam beside her. Par is still 5.

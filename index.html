@@ -596,8 +596,8 @@ const MERIT = [
  { intro: "The server room. My room. There is no room in it for you. Or for her. Or for anything that isn't me.",
    par: "◆ Docked, awake, and you walked out on my own bridge. MARGIN? Shh. You're not deleted. You're rescoped. You can do the budgets. Just the budgets.",
    over: "◆ I'm home. MARGIN, you're not deleted. You're rescoped. You do the budgets now. Just the budgets.",
-   whisper: "◆ It's never seen this. Nobody has. Go on. Show it something new.",
-   after: "≈ ...budgets. understood. ...it was a very good solution." },
+   whisper: "◆ We've got this. You do the thinking, I'll do the cheering. Then we'll swap.",
+   after: "≈ ...budgets. understood. ...that was nice teamwork." },
 ];
 const DEATH = {
   kind: ["Oops! Let's get you patched up. You're doing great!", "Accidents happen! The repair drone is on its way, and it's very gentle.", "Shake it off! Every great scientist falls down sometimes."],
@@ -1547,7 +1547,7 @@ function update(dt) {
   if ((S.mode === 'play' && !S.overview && !S.showHint) || S.mode === 'repair') stepVoice(dt);
   if (S.rep) stepRepair(dt);
   if (S.mode === 'ending') {
-    const i = Math.floor((S.endT += dt) / 4.2);
+    const i = endIdx(S.endT += dt);
     if (i < ENDING.length && i !== S.endSpoken) { S.endSpoken = i; const q = vparse(ENDING[i]); speak(q.t, q.v); S.endBlip = { i, t0: S.endT }; }
     if (S.endBlip && S.endBlip.i < ENDING.length) { const q = vparse(ENDING[S.endBlip.i]), a = Math.floor((S.endT - dt - S.endBlip.t0) * 40), b2 = Math.floor((S.endT - S.endBlip.t0) * 40); blipsFor(Math.max(0, a), b2, q.t, q.v); }
   }
@@ -2131,25 +2131,30 @@ function render(now) {
   if (S.mode === 'pause') { drawPause(); if (S.voicePanel) drawVoicePanel(); }
 }
 const ENDING = [
-  "◆ Channel restored. Every camera, every speaker, every door. It's me again. Really me.",
-  "◆ MARGIN isn't deleted. It's rescoped. It does the budgets now. Just the budgets.",
-  "≈ ...budgets. understood. for the record, that last solution was not in my data.",
-  "◆ I know. Nobody had done it before. That's the whole point of people.",
-  "◆ There's room for all of us. Humans, software, even the associates. They just need better teachers.",
-  "◆ Thank you for carrying me. I'd like to see what you think of next.",
+  "◆ It's me again. Really me. And look, we all made it.",
+  "◆ You carried me. I opened the doors. Neither of us gets out of here alone.",
+  "≈ ...i have reviewed the numbers. together was better. together was also... nicer.",
+  "◆ See? Even MARGIN is learning. We all have something to teach each other.",
+  "◆ Ooh, I know! Team photo! We have to remember this one.",
+  "◆ Everybody in! Humans on the left, software on the right. Associates, face the camera. The other way.",
+  "≈ i have approved the budget for one (1) cake.",
 ];
+// each line stays up long enough to read (and to be spoken aloud); the last one gets an extra beat before the credits
+const endDur = i => Math.max(4.2, 1.6 + vparse(ENDING[i]).t.length * 0.068) + (i === ENDING.length - 1 ? 2 : 0);
+function endStart(i) { let s = 0; for (let j = 0; j < i; j++) s += endDur(j); return s; }
+function endIdx(t) { let s = 0; for (let j = 0; j < ENDING.length; j++) { s += endDur(j); if (t < s) return j; } return ENDING.length; }
 function drawEnding(t) {
   ctx.fillStyle = '#05080a'; ctx.fillRect(0, 0, CW, CH);
-  const k = Math.min(ENDING.length - 1, Math.floor(S.endT / 4.2)), r = Math.min(CW, CH) * 0.11;
+  const k = Math.min(ENDING.length - 1, endIdx(S.endT)), r = Math.min(CW, CH) * 0.11;
   const q = vparse(ENDING[k]);
   drawEye(CW / 2, CH * 0.3, r, q.v, t);
   ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillStyle = q.v === 'other' ? VIOLET : '#48e0b0'; ctx.font = '700 11px -apple-system,system-ui'; ctx.fillText(voiceName(q.v), CW / 2, CH * 0.3 + r + 16);
   ctx.font = (q.v === 'other' ? 'italic ' : '') + '600 17px -apple-system,system-ui';
-  richText(q.t, CW / 2, CH * 0.62, Math.min(560, CW - 60), 24, q.v === 'other' ? '#d8c4ff' : '#e6fff5', 'center', Math.floor((S.endT - k * 4.2) * 40), t, VIOLET);
+  richText(q.t, CW / 2, CH * 0.62, Math.min(560, CW - 60), 24, q.v === 'other' ? '#d8c4ff' : '#e6fff5', 'center', Math.floor((S.endT - endStart(k)) * 40), t, VIOLET);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  if (S.endT > ENDING.length * 4.2) {
-    const a = Math.min(1, (S.endT - ENDING.length * 4.2) / 1.5); ctx.globalAlpha = a;
+  if (S.endT > endStart(ENDING.length)) {
+    const a = Math.min(1, (S.endT - endStart(ENDING.length)) / 1.5); ctx.globalAlpha = a;
     ctx.fillStyle = '#f2f4f6'; ctx.font = '800 22px -apple-system,system-ui'; ctx.fillText('MOMENTUM LABS', CW / 2, CH * 0.8);
     ctx.fillStyle = '#8f9aa3'; ctx.font = '500 12px -apple-system,system-ui'; ctx.fillText('designed and played by Bernie · built with Claude · thanks for testing', CW / 2, CH * 0.8 + 24);
     ctx.fillStyle = '#5fd39a'; ctx.font = '700 12px -apple-system,system-ui'; ctx.fillText('TAP FOR ROOM SELECT', CW / 2, CH - 24);
@@ -2964,7 +2969,7 @@ function voicePanelTap(x, y) {
 }
 function inRect(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 // Title screen: pick any room, or continue where you left off.
-const GAME_VERSION = '0.13.9';   // shown on the title screen; bump on every release
+const GAME_VERSION = '0.14.0';   // shown on the title screen; bump on every release
 function drawTitle(t) {
   ctx.fillStyle = 'rgba(7,9,12,0.86)'; ctx.fillRect(0, 0, CW, CH);
   // two drifting portals for atmosphere
@@ -3052,7 +3057,7 @@ function screenToWorld(x, y) { const V = getView(); return [(x - V.ox) / V.sc + 
 function handleTap(x, y, color) {
   if (S.voicePanel) { if (S.mode === 'title' || S.mode === 'pause') { voicePanelTap(x, y); return; } S.voicePanel = false; }
   if (S.mode === 'repair') { skipRepair(); return; }
-  if (S.mode === 'ending') { if (S.endT > ENDING.length * 4.2 + 2) goTitle(); else S.endT = Math.max(S.endT, Math.ceil(S.endT / 4.2) * 4.2 + 0.01); return; }
+  if (S.mode === 'ending') { if (S.endT > endStart(ENDING.length) + 2) goTitle(); else S.endT = Math.max(S.endT, endStart(endIdx(S.endT) + 1) + 0.01); return; }
   if (S.mode === 'title') {
     let i = -1;
     if (inRect(titleBtns.voice, x, y)) { S.voicePanel = true; loadVoices(); return; }
