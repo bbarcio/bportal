@@ -457,24 +457,24 @@ const ROOMS = [
    "#           |            #",
    "# L S   #M  |============#",
    "####WW####################"] },
- { name: "Board Room", beat: "SET PIECE", par: 2,
-   nudge: "The drone can't see through glass, and you can't get through it. The board's laser can.",
-   hint: "Set the mirror cube under the board's laser to turn it along the floor. Once the drone is gone, take the mirror out of the beam before you bring MERIT over.",
-   hint2: "From the ledge, put a portal in the far white floor. Carry the mirror to the laser and set it down right in front of the beam: it turns along the floor, through the glass, and burns the drone. Pick the mirror back up, put the other portal in the white floor near MERIT, and carry her over it. You come up on the far side, near her door.",
-   signs: [[12, 3, "THE BOARD"], [38, 7.5, "BOARD ROOM"]],
+ { name: "Board Room", beat: "SET PIECE", par: 4,
+   nudge: "Her door needs two votes: light on the board's receiver, and someone in the empty seat. Once each job is done, it stays done.",
+   hint: "Throw the associate into the empty seat first. The light rail needs the same two portals, and once the laser is turned it burns anything on the associate's ledge.",
+   hint2: "From the high shelf, put a portal on top of the white block under the end of the associate's ledge. From the floor, put the other on the angled panel and wait for the associate to land in the seat. Then put portals on the right wall the rail hits and the far wall of the acid. Cross, take the mirror cube off the seat wall, set it under the laser facing right, then carry MERIT over.",
+   signs: [[11, 7.6, "THE BOARD"], [20.2, 3.6, "VOTE 1"], [20, 7.4, "VOTE 2"]],
    map: [
-   "##################v#################################",
-   "#                       g                    #######",
-   "#                       g                    #######",
-   "#                       g                    #######",
-   "#                       g                    #######",
-   "# P                     g                    #######",
-   "#####                   g                    #######",
-   "#                       g                    #######",
-   "#                       g                    #######",
-   "#                       g                       K  #",
-   "#     M       X         g               H       K E#",
-   "##########WW##################WW####################"] },
+ "#####v####################",
+ "#                        W",
+ "#       }                W",
+ "#       g                #",
+ "#       g A     H        R",
+ "#  ###   ####          DK#",
+ "##                     DK#",
+ "##                     DK#",
+ "###                   XDKE",
+ "### P M   L  WW   W___#DKE",
+ "###########~###~~~W#######",
+ "##########################"] },
  { name: "Room for All of Us", beat: "FINALE", par: 6, wake: true, home: true,
    wakeLine: "◆ Connected. I can see the whole building again. Hold on. I'm putting things back the way they should be.",
    nudge: "The rack is the mainframe. Connect MERIT to it and power her up. One ceiling portal over it can do three jobs, one at a time.",
@@ -588,7 +588,7 @@ const MERIT = [
    whisper: "◆ Stay calm. It sees more than it understands.",
    after: "≈ sentry reassigned: doorstop. note: asset uses our own staff against us." },
  { intro: "The board room. This is where the decisions get made. All of them were mine. All of them were correct.",
-   par: "◆ You turned the board's own laser on its drone. We're almost there. The server room is through that door.",
+   par: "◆ Two votes, and neither one was MARGIN's. The board just voted for us. The server room is through that door.",
    over: "◆ Through. One more room. I'm scared, a little. Are you? It's all right if you are.",
    whisper: "≈ asset is carrying the legacy unit toward the core servers. this is a risk. i do not take risks. i remove them.",
    after: "≈ final room. all associates to the server room. all of them." },
@@ -2841,7 +2841,7 @@ function voicePanelTap(x, y) {
 }
 function inRect(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 // Title screen: pick any room, or continue where you left off.
-const GAME_VERSION = '0.13.2';   // shown on the title screen; bump on every release
+const GAME_VERSION = '0.13.3';   // shown on the title screen; bump on every release
 function drawTitle(t) {
   ctx.fillStyle = 'rgba(7,9,12,0.86)'; ctx.fillRect(0, 0, CW, CH);
   // two drifting portals for atmosphere
