@@ -2,7 +2,7 @@
 
 A 2D portal-style puzzle game for iPhone and iPad, in one self-contained HTML file (`index.html`). There are 25 test rooms in three arcs. MERIT, the lab's onboarding AI, has been pushed aside by MARGIN, a rogue AI CFO, and your job is to carry MERIT back to the mainframe.
 
-Current version: 0.13.6 (shown in the bottom-right corner of the title screen).
+Current version: 0.13.7 (shown in the bottom-right corner of the title screen).
 
 ## Play
 
@@ -26,6 +26,7 @@ The page goes live a minute or two later. Every push to `main` updates it. The e
 
 ## Versions
 
+- **0.13.7:** Reboot (room 20) redone: MERIT sits in one curve, and a laser receiver in the floor beside her takes the beam. She wakes when she's seated and the receiver is lit, since she blocks lasers. The upper left panel is now one portal spot, so any tap there sends the beam beside her. Par is still 5.
 - **0.13.6:** Reboot (room 20): the power socket now shows one cradle for MERIT with a laser receiver set in the floor under it, dark until the laser powers her and lit after. The room plays the same.
 - **0.13.5:** A two-tile exit now draws one door instead of two overlapping doors (Board Room and the final room). How you reach each exit is unchanged.
 - **0.13.4:** The final room, Room for All of Us, rebuilt, par 6. MERIT now has one dock on top of the mainframe: set her in and the clamps lock her there for good. A separate POWER receiver takes the laser, and a line carries the power to her. Once she wakes she stays awake, frees the caged associate, and switches on her light bridge, which you send through your portals to reach the exit. Her eye now opens on the tower itself.
