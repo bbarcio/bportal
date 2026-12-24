@@ -2313,6 +2313,22 @@ function drawSwitchMark(tx, ty, ch, t) {            // anything on the switch ca
 function drawButton(b) {
   const x0 = b.x - 0.15, y = b.y + 1;
   if (b.core && ROOMS[S.room].dock) return;        // her own dock is drawn with the tower
+  if (b.core && b.power) {                         // a powered socket: one cradle for her, with a laser receiver set in the floor under it
+    const cells = S.buttons.filter(q => q.core && q.pad === b.pad); if (cells[0] !== b) return;   // drawn once, from its first cell
+    const x0 = Math.min(...cells.map(q => q.x)), x1 = Math.max(...cells.map(q => q.x)) + 1, hw = 0.6;
+    const m = S.crates.find(c => c.core && !c.carried && Math.abs(c.y + c.h / 2 - y) < 0.3 && c.x > x0 && c.x < x1);
+    const cx = m ? Math.max(x0 + 0.5, Math.min(x1 - 0.5, m.x)) : x0 + 0.5;    // under her if she's there, else where she lands
+    const seated = cells.some(q => q.down), lit = S.awake || (seated && padBeam(b.pad)), t = performance.now() / 1000;
+    if (y < ROWS) drawReceiver(cx - 0.5, y, lit, t);      // the receiver, under the middle of the cradle
+    ctx.save();
+    ctx.strokeStyle = lit ? '#ffd27a' : 'rgba(242,194,48,0.55)'; ctx.lineWidth = 0.07;    // the line from the receiver up into her cradle
+    ctx.beginPath(); ctx.moveTo(cx, y + 0.12); ctx.lineTo(cx, y - 0.2); ctx.stroke();
+    ctx.fillStyle = '#2b3036'; ctx.fillRect(cx - 0.55, y - 0.08, 1.1, 0.08);
+    ctx.shadowColor = seated ? '#48e0b0' : '#2f6f5c'; ctx.shadowBlur = seated ? 16 : 6;
+    ctx.strokeStyle = seated ? '#48e0b0' : '#3c8f78'; ctx.lineWidth = 0.09;
+    ctx.beginPath(); ctx.ellipse(cx, y - 0.5, hw, 0.5, 0, 0, Math.PI); ctx.stroke();   // one curve: hers
+    ctx.restore(); return;
+  }
   if (b.core) {                                    // MERIT's socket: a cradle that only her core fits
     ctx.save(); ctx.fillStyle = '#2b3036'; ctx.fillRect(b.x, y - 0.22, 1, 0.22);
     ctx.shadowColor = b.down ? '#48e0b0' : '#2f6f5c'; ctx.shadowBlur = b.down ? 16 : 6;
@@ -2930,7 +2946,7 @@ function voicePanelTap(x, y) {
 }
 function inRect(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 // Title screen: pick any room, or continue where you left off.
-const GAME_VERSION = '0.13.5';   // shown on the title screen; bump on every release
+const GAME_VERSION = '0.13.6';   // shown on the title screen; bump on every release
 function drawTitle(t) {
   ctx.fillStyle = 'rgba(7,9,12,0.86)'; ctx.fillRect(0, 0, CW, CH);
   // two drifting portals for atmosphere
