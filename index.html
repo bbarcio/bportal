@@ -439,23 +439,23 @@ const ROOMS = [
    "#   # KD                 #",
    "#___#EKD  P M #          <",
    "################WW###WW###"] },
- { name: "Hostile Takeover", beat: "COMBINE", par: 3,
-   nudge: "The wall is too tall to jump. Nobody said anything about falling over it.",
-   hint: "Fall through a floor portal into the ceiling above it and keep falling. While you fall, move the ceiling portal to the high left wall.",
-   hint2: "Pick MERIT up. Put your first portal in the ceiling and your second in the white floor under it, so your next shot moves the ceiling one. Step into the floor portal and fall. While you fall, shoot the high left wall: you fly out sideways, over the wall, and her door is right there.",
-   signs: [[17.5, 2.6, "TAKEOVER"]],
+ { name: "Hostile Takeover", beat: "COMBINE", par: 6,
+   nudge: "The sentry can't look up, and it walks wherever the floor goes. Even into a portal.",
+   hint: "Loop the sentry in an endless fall and fling it off the high left wall. It lands on the violet pads and keeps the field at her door off. You'll need a different way over.",
+   hint2: "From the ledge, put portals in the ceiling and the white floor under it, and wait for the sentry to walk in. Shoot the high left wall and it flies into the pit. Then shoot the ceiling and the floor again. Carry MERIT into the floor portal, fall through once, and shoot the angled panel by the floor.",
+   signs: [[8.5, 3.2, "TAKEOVER"], [19.5, 8.4, "SECURITY"]],
    map: [
    "####WW####################",
+   "W                  !  K  #",
+   "W                  !  K  #",
+   "#                  !  K  #",
+   "#                  !  K E#",
+   "# P             ##########",
+   "###                      #",
    "#                        #",
-   "W                        #",
-   "W                        #",
-   "#                        #",
-   "#                        #",
-   "#          ##            #",
-   "#          ##         K  #",
-   "#          ##         K  #",
-   "#          |          K  #",
-   "#  P   M   |          K E#",
+   "#           #            #",
+   "#           |            #",
+   "# L S   #M  |============#",
    "####WW####################"] },
  { name: "Board Room", beat: "SET PIECE", par: 2,
    nudge: "The drone can't see through glass, and you can't get through it. The board's laser can.",
@@ -582,11 +582,11 @@ const MERIT = [
    over: "◆ We made it through. I don't mind being a shield. I mind being archived.",
    assocDie: "◆ It doesn't know about the laser. It only knows the floor was safe last time.",
    whisper: "◆ I'm not scared of much anymore. Not after cold storage." },
- { intro: "Every route you've ever taken, I own. Every new idea you have, I keep. You can't out-think your own data.",
-   par: "◆ It didn't see that coming. It can't. It only sees what you've already done. Let's have one it hasn't seen.",
-   over: "Fine. You went over my wall instead of through it. I'll be budgeting for a taller one.",
+ { intro: "Every route you've ever taken, I own. My sentry guards the legacy unit now, and it has never once been thrown over a wall.",
+   par: "◆ You threw its own guard over the wall and made it hold my door open. It only sees what you've already done. It has never seen that.",
+   over: "Fine. My sentry is a doorstop now. I'll be budgeting for a heavier one.",
    whisper: "◆ Stay calm. It sees more than it understands.",
-   after: "≈ asset exceeded wall height budget. note: asset uses the building against us." },
+   after: "≈ sentry reassigned: doorstop. note: asset uses our own staff against us." },
  { intro: "The board room. This is where the decisions get made. All of them were mine. All of them were correct.",
    par: "◆ You turned the board's own laser on its drone. We're almost there. The server room is through that door.",
    over: "◆ Through. One more room. I'm scared, a little. Are you? It's all right if you are.",
@@ -2841,7 +2841,7 @@ function voicePanelTap(x, y) {
 }
 function inRect(r, x, y) { return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h; }
 // Title screen: pick any room, or continue where you left off.
-const GAME_VERSION = '0.13.1';   // shown on the title screen; bump on every release
+const GAME_VERSION = '0.13.2';   // shown on the title screen; bump on every release
 function drawTitle(t) {
   ctx.fillStyle = 'rgba(7,9,12,0.86)'; ctx.fillRect(0, 0, CW, CH);
   // two drifting portals for atmosphere

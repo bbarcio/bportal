@@ -2,7 +2,7 @@
 
 A 2D portal-style puzzle game for iPhone and iPad, in one self-contained HTML file (`index.html`). There are 25 test rooms in three arcs. MERIT, the lab's onboarding AI, has been pushed aside by MARGIN, a rogue AI CFO, and your job is to carry MERIT back to the mainframe.
 
-Current version: 0.13.1 (shown in the bottom-right corner of the title screen).
+Current version: 0.13.2 (shown in the bottom-right corner of the title screen).
 
 ## Play
 
@@ -26,6 +26,7 @@ The page goes live a minute or two later. Every push to `main` updates it. The e
 
 ## Versions
 
+- **0.13.2:** Hostile Takeover (room 23) rebuilt, par 6. A sentry guards MERIT: loop it in an endless fall and fling it off the high wall into a pit of violet pads, where its weight switches off the field at her door. Then loop yourself with MERIT and fling off the angled panel up to her door.
 - **0.13.1:** In-room lines (MARGIN, MERIT and the others) now show in the strip above the room, over the room name, so they no longer cover the top of the room. Short messages like "Bring MERIT with you" moved to the strip below the room.
 - **0.13.0:** Arc 3 rebuilt for variety. Records: a light bridge carries you over a flooded archive and the laser, then you drop it to light the receiver. Shadow: catch the associate's fall in a floor portal and throw it off an angled panel into the cubicle. Hostile Takeover: fall through an endless loop carrying MERIT and shoot the high wall mid-fall to fly over. Board Room: set a mirror cube under the board's laser so it burns the drone through the glass, then cross with MERIT. Aim help now also covers angled panels.
 - **0.12.5:** Second Pass now comes before Beam (rooms 6 and 7), so lasers through portals are introduced before crates as shields. New intro lines for both rooms; saved scores move with their rooms.
